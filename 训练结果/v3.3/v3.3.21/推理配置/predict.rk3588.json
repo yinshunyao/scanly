@@ -1,0 +1,26 @@
+{
+  "_readme": {
+    "用途": "瑞芯微 RK3588 边端：RT-DETRv2 .rknn + 本机 REST 39000；frpc 公网 http://8.137.33.38:49001/。4090/GPU 机请继续用 predict.json（ONNX）。备忘 study/配置信息/瑞芯微-RK3588.md。",
+    "model_path": "友好 RKNN（单输入 images → pred_logits/pred_boxes）。相对路径相对 models/。",
+    "imgsz": "须与导出/转换一致；当前 v3.3.16 冒烟为 640。",
+    "device": "rknn（日志用）；实际走 NPU，需 RKNPU_DRM_DEVICE=/dev/dri/renderD129。",
+    "enable_gradio": "边端默认 false，只开 FastAPI；有 gradio 且要调试页时可改 true。",
+    "conf": "640 相对 1024 训可略降；正式阈值另评。"
+  },
+  "model_path": "rtdetr_rknn_imgsz640.rknn",
+  "obb_model_path": "",
+  "infer_type": "detect",
+  "imgsz": 640,
+  "class_names": ["GlueSeam", "Tackless", "GlueGap"],
+  "cls_enable": false,
+  "ng_enable": false,
+  "device": "rknn",
+  "enable_gradio": false,
+  "clip_size": 0,
+  "overlap_size": 120,
+  "conf": 0.1,
+  "iou": 0.45,
+  "mm_per_px": 0.03,
+  "host": "0.0.0.0",
+  "port": 39000
+}

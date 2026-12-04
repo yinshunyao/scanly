@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""One-shot RT-DETRv2 r50 (v3.3.8) eval on cam-all-1105 test (old labels)."""
+from __future__ import annotations
+import logging, sys
+from pathlib import Path
+TRAIN_DIR = Path(__file__).resolve().parent
+if str(TRAIN_DIR) not in sys.path:
+    sys.path.insert(0, str(TRAIN_DIR))
+from test import resolve_model_path
+from test_core import main
+from train_core import DETECT_CORE_ROOT, read_class_names
+from train_detect_cfg.load_cfg import load_merged_cfg, resolve_val_classes
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    OUTPUT_DIR = Path("/data/samples/output/v3.3.8-eval-test")
+    MODEL_PATH = Path("/data/samples/output/v3.3.8-eval-test1111/3.3.8.onnx")
+    MODEL_YML = DETECT_CORE_ROOT / "configs" / "core" / "core_r50vd_scanly.yml"
+    TRAIN_PROJECT = OUTPUT_DIR
+    RUN_NAME = "eval_test"
+    _cfg, _, _ = load_merged_cfg(TRAIN_DIR / "train_detect_core" / "train_config.json")
+    VAL_CLASSES = resolve_val_classes(
+        _cfg.get("val_classes") or ["GlueSeam", "Tackless", "GlueGap"],
+        read_class_names(OUTPUT_DIR),
+        single_cls=False,
+    )
+    main(
+        output_dir=OUTPUT_DIR,
+        model_path=resolve_model_path(MODEL_PATH, train_dir=TRAIN_DIR),
+        model_yml=MODEL_YML,
+        train_project=TRAIN_PROJECT,
+        run_name=RUN_NAME,
+        imgsz=1024, batch=1, workers=0, device="cuda",
+        split="test", seed=42, single_cls=False,
+        save_vis=True, vis_conf=0.01, vis_iou=0.5,
+        val_classes=VAL_CLASSES,
+        val_fitness_metric=str(_cfg.get("val_fitness_metric") or "ap"),
+    )
