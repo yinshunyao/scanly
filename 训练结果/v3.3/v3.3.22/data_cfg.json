@@ -1,0 +1,58 @@
+{
+  "_comment": "v3.3.22 规划数据快照（未写入活动配置）。数据源、七类顺序、选模类、划分与空标签策略均对齐 v3.3.21，仅 output_dir 改为新版本目录。",
+  "source_data_root": "../../样本数据/cam-all-0901",
+  "_source_data_root_note": "Label Studio YOLO 导出根；仅当 voc_xml_path 为空/null 时使用。本版继续使用非空 voc_xml_path。",
+  "voc_xml_path": [
+    "/data/samples/base/成都衣柜一课_按组合-voc/A线大板_1120",
+    "/data/samples/base/成都衣柜一课_按组合-voc/A线小板",
+    "/data/samples/base/成都衣柜一课_按组合-voc/B线大板",
+    "/data/samples/base/成都衣柜一课_按组合-voc/B线小板",
+    "/data/samples/base/cam-all-1105-voc",
+    "/data/samples/base/过长-voc"
+  ],
+  "_voc_xml_path_note": "v3.3.22 与 v3.3.21 完全同源：成都四线 + cam-all-1105-voc 预划分 + 过长-voc。多项 use_existing_splits=true 时，已有 train/ 的根沿用预划分，其余按 split_each_dir 与 val/test 比例划分后合并。",
+  "output_dir": "/data/samples/output/v3.3.22",
+  "_output_dir_note": "YOLO 检测数据根兼训练权重输出根。新 staging 须 skip_prepare=false 先准备；准备后核对 train/val/test=6315/789/789、各类顺序、per_source 与 test_source_map 均和 v3.3.21 一致后再训练。",
+  "train_classes_all": [
+    "Above",
+    "BandBroken",
+    "Below",
+    "Shorter",
+    "ClampGlue",
+    "GlueGap",
+    "GlueResidue",
+    "GlueSeam",
+    "Longer",
+    "ResidualTape",
+    "Tackless"
+  ],
+  "train_classes": [
+    "GlueSeam",
+    "Tackless",
+    "GlueGap",
+    "ClampGlue",
+    "GlueResidue",
+    "Longer",
+    "ResidualTape"
+  ],
+  "val_classes": [
+    "GlueSeam",
+    "Tackless",
+    "GlueGap",
+    "ClampGlue",
+    "GlueResidue",
+    "Longer"
+  ],
+  "_val_classes_note": "与 v3.3.21 一致：ResidualTape 入训但不参与六类 AP 选模。",
+  "_train_classes_note": "顺序即 class id。v3.3.22 保持胶缝、开胶、崩缺、夹胶、残胶、过长、残带七类，顺序不变。",
+  "voc_split": {
+    "val_ratio": 0.1,
+    "test_ratio": 0.1,
+    "seed": 42,
+    "split_each_dir": true,
+    "use_existing_splits": true
+  },
+  "_voc_split_note": "与 v3.3.21 一致：产线形态叶子和过长包按 8:1:1、seed=42 划分，cam-all-1105-voc 沿用已有预划分。",
+  "keep_empty_labels": true,
+  "copy_images": false
+}

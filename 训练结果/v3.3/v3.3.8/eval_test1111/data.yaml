@@ -1,0 +1,9 @@
+path: /data/samples/output/v3.3.8-eval-test1111
+train: images/test
+val: images/test
+test: images/test
+nc: 3
+names:
+  - GlueSeam
+  - Tackless
+  - GlueGap

@@ -1,7 +1,7 @@
 {
   "_readme": {
     "infer_type": "默认推理类型：detect=轴对齐检测（用 model_path）；obb=旋转框（用 obb_model_path）。缺省 obb。请求 JSON 可带同名字段覆盖本次。RT-DETRv2 .onnx 与检测 mark 的 .pth 只能 detect。",
-    "model_path": "detect 权重：YOLO .pt/.onnx/.engine；RT-DETRv2 导出 .onnx（输入 images+orig_target_sizes）；检测 mark 训练检查点 .pth。相对路径相对本目录上级 models/。当前线上是 RT-DETRv2 3.3.23.onnx（残带补强+7:2:1，r50，七类）+ v2 后处理。",
+    "model_path": "detect 权重：YOLO .pt/.onnx/.engine；RT-DETRv2 导出 .onnx（输入 images+orig_target_sizes）；检测 mark 训练检查点 .pth。相对路径相对本目录上级 models/。当前线上是 RT-DETRv2 3.3.21.onnx（成都四线+1105+过长-voc，r50，七类）。",
     "obb_model_path": "obb 权重：YOLO-OBB .pt/.onnx。可空。若留空且 infer_type=obb、只配了 model_path，则把 model_path 当 OBB 加载（仅 YOLO-OBB）。",
     "imgsz": "RT-DETRv2 ONNX 与检测 mark .pth：方形输入边长，须与训练一致；.pth 在 <=0 时用检查点里的边长。",
     "class_names": "按 class id 的类名。检测 mark .pth 优先用检查点里的类名；RT-DETRv2 .onnx 用这里的顺序，必须和导出时的类别顺序一致。本版顺序为 GlueSeam、Tackless、GlueGap、ClampGlue、GlueResidue、Longer、ResidualTape。",
@@ -20,13 +20,9 @@
     "配对示例_detect_pth": "infer_type=detect + model_path=某次检测 mark 的 .pth + imgsz=1024",
     "配对示例_detect_onnx": "infer_type=detect + model_path=/root/autodl-tmp/models/3.3.21.onnx + imgsz=1024",
     "配对示例_obb_pt": "infer_type=obb + obb_model_path=xxx-obb.pt（或只配 model_path）",
-    "配对示例_detect_then_vlm": "infer_type=detect + cls_enable=true + cls_model_path=/root/autodl-tmp/models/scanly-cls-v1.1.1/best.pt + cls_vlm_base=... + cls_class_names 四类",
-    "conf": "模型出框地板分。须 ≤ scheme 各类 confidence 与 post_process 锚框 by_conf；§2.2d 过长 0.16、残带滤残胶 by_conf 0.10 时建议 0.10。",
-    "post_process.ior_same": "同类 NMS：小框被大框套住且 IoS≥该值时删除（与 iou 并列）。",
-    "post_process.suppress_by_class": "定向抑制：rules[].by 类框（score≥by_conf）与 suppress 类框 IoU≥iou 或 IoS≥ios 时删 suppress；不比分数。残带滤残胶用 by=ResidualTape、suppress=GlueResidue。",
-    "post_process.cross_class_suppress": "易混类对 WTA：仅 pairs 内异类重叠（IoU/IoS）时留更高分；score_gap>0 时须分差达标才删。勿对全类做跨类 NMS；夹胶-胶缝默认不进 pairs。"
+    "配对示例_detect_then_vlm": "infer_type=detect + cls_enable=true + cls_model_path=/root/autodl-tmp/models/scanly-cls-v1.1.1/best.pt + cls_vlm_base=... + cls_class_names 四类"
   },
-  "model_path": "/root/autodl-tmp/models/3.3.23.onnx",
+  "model_path": "/root/autodl-tmp/models/3.3.21.onnx",
   "obb_model_path": "",
   "infer_type": "detect",
   "imgsz": 1024,
@@ -54,39 +50,12 @@
   "device": "cuda",
   "clip_size": 0,
   "overlap_size": 120,
-  "conf": 0.10,
+  "conf": 0.25,
   "iou": 0.45,
   "mm_per_px": 0.03,
   "host": "0.0.0.0",
   "port": 6008,
-  "post_process": {
-    "ior_same": 0.65,
-    "suppress_by_class": {
-      "enable": true,
-      "rules": [
-        {
-          "suppress": "GlueResidue",
-          "by": "ResidualTape",
-          "iou": 0.3,
-          "ios": 0.65,
-          "by_conf": 0.10
-        }
-      ]
-    },
-    "cross_class_suppress": {
-      "enable": true,
-      "iou": 0.3,
-      "ios": 0.65,
-      "score_gap": 0.0,
-      "pairs": [
-        ["GlueGap", "GlueResidue"],
-        ["ClampGlue", "GlueResidue"],
-        ["GlueResidue", "GlueSeam"],
-        ["Tackless", "GlueSeam"],
-        ["GlueGap", "GlueSeam"],
-        ["ResidualTape", "GlueResidue"],
-        ["Longer", "ResidualTape"]
-      ]
-    }
+  "post_process":{
+    "ior_same": 0.65
   }
 }

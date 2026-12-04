@@ -1,12 +1,29 @@
 # —— 样本与本地数据（体积大，勿入库）——
 样本数据/
 **/样本数据/
+samples/
 *.zip
 *.7z
 *.rar
 *.tar
 *.tar.gz
 *.tgz
+
+# —— 本机迁移 / 板端部署备忘（含内网地址，勿入库）——
+migrate_manifest.json
+rk3588_deploy_info.json
+
+# —— 临时试跑 / 测试产物 ——
+script/runt_temp/
+defects/**/runt_temp/
+defects/test/output/
+
+# —— 训练结果：只留说明/结论/小配置；大产物外盘 ——
+训练结果/**/predictions.jsonl
+训练结果/**/*.onnx
+训练结果/**/*.pth
+训练结果/**/release-*/
+训练结果/**/*低阈*.json
 
 # —— 训练产物 / 预处理输出 ——
 train/output/

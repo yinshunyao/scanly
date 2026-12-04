@@ -1,0 +1,59 @@
+{
+  "_comment": "v3.3.23 规划数据快照（未写入活动配置）。七类与选模类对齐 v3.3.21/22；新增残带1202-voc；全局划分改 7:2:1；1105 train+val 合并按 7:2 重切、test-1111 不动。",
+  "source_data_root": "../../样本数据/cam-all-0901",
+  "_source_data_root_note": "Label Studio YOLO 导出根；仅当 voc_xml_path 为空/null 时使用。本版继续使用非空 voc_xml_path。",
+  "voc_xml_path": [
+    "/data/samples/base/成都衣柜一课_按组合-voc/A线大板_1120",
+    "/data/samples/base/成都衣柜一课_按组合-voc/A线小板",
+    "/data/samples/base/成都衣柜一课_按组合-voc/B线大板",
+    "/data/samples/base/成都衣柜一课_按组合-voc/B线小板",
+    "/data/samples/base/cam-all-1105-voc",
+    "/data/samples/base/过长-voc",
+    "/data/samples/base/残带1202-voc"
+  ],
+  "_voc_xml_path_note": "v3.3.23 = v3.3.21 同源 + 残带1202-voc。1105 在实施前已完成预处理（Longer2→Longer 改名 + train/val 合并重切成 train_new/val_new + test-1111 重命名为 test/），故 use_existing_splits=true 时 1105 三划分全沿用预划分；其余源按 7:2:1 比例划分。",
+  "output_dir": "/data/samples/output/v3.3.23",
+  "_output_dir_note": "YOLO 检测数据根兼训练权重输出根。新 staging 须 skip_prepare=false 先准备；准备后核对 stats.per_source 与本规划预期表（train≈5769 / val≈1647 / test≈824，含 1105 test-1111 277）一致，再启动训练。",
+  "train_classes_all": [
+    "Above",
+    "BandBroken",
+    "Below",
+    "Shorter",
+    "ClampGlue",
+    "GlueGap",
+    "GlueResidue",
+    "GlueSeam",
+    "Longer",
+    "ResidualTape",
+    "Tackless"
+  ],
+  "train_classes": [
+    "GlueSeam",
+    "Tackless",
+    "GlueGap",
+    "ClampGlue",
+    "GlueResidue",
+    "Longer",
+    "ResidualTape"
+  ],
+  "val_classes": [
+    "GlueSeam",
+    "Tackless",
+    "GlueGap",
+    "ClampGlue",
+    "GlueResidue",
+    "Longer"
+  ],
+  "_val_classes_note": "与 v3.3.21/22 一致：ResidualTape 入训但不参与六类 AP 选模。",
+  "_train_classes_note": "顺序即 class id。与 v3.3.21/22 完全相同七类；Longer2 已在数据预处理阶段并入 Longer，不进本表。",
+  "voc_split": {
+    "val_ratio": 0.2,
+    "test_ratio": 0.1,
+    "seed": 42,
+    "split_each_dir": true,
+    "use_existing_splits": true
+  },
+  "_voc_split_note": "全局 7:2:1（val=0.2 / test=0.1 / seed=42）。1105 因预处理后 train/val/test 三划分齐全，全部沿用预划分；test-1111（277 张）已重命名为 test/ 并入管线 test，与其它源同卷评测。",
+  "keep_empty_labels": true,
+  "copy_images": false
+}

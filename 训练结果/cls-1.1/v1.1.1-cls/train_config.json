@@ -1,0 +1,21 @@
+{
+  "_comment": "scanly 缺陷裁剪四分类：Qwen3-VL-4B LoRA。路径按 4090 填写；本机试跑可改 data_root / model_root / output_dir。",
+  "data_root": "/root/autodl-tmp/data/scanly-class",
+  "model_root": "/root/autodl-tmp/models/Qwen3-VL-4B-Instruct",
+  "output_dir": "/root/autodl-tmp/output/scanly-qwen-vlm",
+  "run_name": "cls4_s42",
+  "class_names": ["GlueSeam", "Tackless", "GlueGap", "other"],
+  "seed": 42,
+  "val_ratio": 0.1,
+  "test_ratio": 0.1,
+  "freeze_vit": false,
+  "epochs": 30,
+  "patience": 8,
+  "batch": 8,
+  "lr": 0.0001,
+  "lrf": 0.01,
+  "weight_decay": 0.01,
+  "img_size": 224,
+  "num_workers": 8,
+  "skip_existing": false
+}

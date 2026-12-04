@@ -1,0 +1,43 @@
+{
+  "_comment": "检测 core 入口。数据源/类别/划分/output_dir 见 ../train_detect_cfg/data_cfg.json。本文件写骨干、预训练、超参与 ONNX。yaml 由 backbone 自动关联。当前磁盘配置对应 v3.3.20（5080：RT-DETRv2 r50 六类；同 3.3.19 成都四线+cam-all-1105；增 ClampGlue/GlueResidue/ResidualTape；超参对齐 v3.3.15/3.3.19）。",
+  "skip_prepare": false,
+  "_skip_prepare_note": "true=跳过准备、直接用已有 output_dir；false=按公共 data_cfg 从源写出 output_dir。v3.3.20 新 staging，须 false。",
+  "prepare_only": false,
+  "_prepare_only_note": "true=只准备数据不训练；须 skip_prepare=false。",
+  "backbone": "r50",
+  "_backbone_note": "只填 r18 / r34 / r50。训练 yaml 自动用 detect_core/configs/core/core_<骨干>vd_scanly.yml，不必再写 model_yml。仓库无 r52；用户口中的 r52 按 r50 开训。",
+  "run_prefix": "core_r50",
+  "_run_prefix_note": "训练权重写在 output_dir 下，子目录名前缀。新 run 自动编号；resume 时写入 checkpoint 所在目录，不新开号。",
+  "tuning": "/home/beyond/train-ysy/r50.pth",
+  "tuning_url": "https://github.com/lyuwenyu/storage/releases/download/v0.1/rtdetrv2_r50vd_6x_coco_ema.pth",
+  "_tuning_note": "tuning 文件名来自上游预训练包。换骨干时同步改 backbone / tuning / tuning_url / run_prefix。5080 机本地已有 r50.pth。",
+  "device": "cuda",
+  "single_cls": false,
+  "_single_cls_note": "true=不区分分类：YOLO→COCO 时全部框并成 defect，num_classes=1；分类留给后续独立模型。false=按 train_classes 多类。单类时 val_classes 必须为空。",
+  "val_classes": [
+    "GlueSeam",
+    "Tackless",
+    "GlueGap",
+    "ClampGlue",
+    "GlueResidue"
+  ],
+  "_val_classes_override_note": "覆盖 data_cfg 的 val_classes。ResidualTape 入训但不参与选模。single_cls=true 时必须 []。",
+  "close_mosaic": 10,
+  "val_fitness_metric": "ap",
+  "export_onnx": true,
+  "save_vis": true,
+  "vis_conf": 0.5,
+  "vis_iou": 0.5,
+  "train": {
+    "imgsz": 1024,
+    "epochs": 80,
+    "batch": 4,
+    "_batch_note": "对齐 v3.3.15/3.3.19；5080 16GB + r50@1024，若 OOM 再降 2。",
+    "patience": 25,
+    "workers": 0,
+    "_workers_note": "pyfernet 临时目录下强制 0；明文本机可改 8。",
+    "lr": 0.0001,
+    "backbone_lr": 0.00001,
+    "weight_decay": 0.0001
+  }
+}

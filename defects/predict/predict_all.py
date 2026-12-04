@@ -270,156 +270,6 @@ def nms_boxes(
     return [boxes[i] for i in keep]
 
 
-def _boxes_overlap(
-    a: np.ndarray,
-    b: np.ndarray,
-    *,
-    iou_thresh: float,
-    ios_thresh: float | None,
-) -> bool:
-    if _iou_xyxy(a, b) >= iou_thresh:
-        return True
-    if ios_thresh is not None and _ios_xyxy(a, b) >= ios_thresh:
-        return True
-    return False
-
-
-def suppress_boxes_by_class(
-    boxes: list[dict[str, Any]],
-    *,
-    suppress: str,
-    by: str,
-    iou_thresh: float = 0.3,
-    ios_thresh: float | None = None,
-    by_conf: float = 0.0,
-) -> list[dict[str, Any]]:
-    """用 by 类框抑制 suppress 类框（不比分数；重叠即删 suppress）。
-    by 框须 score>=by_conf 才参与抑制。参数均由调用方传入配置。
-    """
-    if not boxes:
-        return []
-    anchors = [
-        b
-        for b in boxes
-        if str(b.get("name")) == str(by) and float(b.get("score") or 0.0) >= by_conf
-    ]
-    if not anchors:
-        return list(boxes)
-    kept: list[dict[str, Any]] = []
-    for box in boxes:
-        if str(box.get("name")) != str(suppress):
-            kept.append(box)
-            continue
-        xy = np.array(box["xyxy"], dtype=float)
-        hit = False
-        for anchor in anchors:
-            if _boxes_overlap(
-                xy,
-                np.array(anchor["xyxy"], dtype=float),
-                iou_thresh=iou_thresh,
-                ios_thresh=ios_thresh,
-            ):
-                hit = True
-                break
-        if not hit:
-            kept.append(box)
-    return kept
-
-
-def cross_class_suppress_boxes(
-    boxes: list[dict[str, Any]],
-    *,
-    pairs: list[tuple[str, str]] | list[list[str]],
-    iou_thresh: float = 0.3,
-    ios_thresh: float | None = None,
-    score_gap: float = 0.0,
-) -> list[dict[str, Any]]:
-    """易混类对跨类抑制：仅名单内异类重叠时，保留更高分，丢掉低分（可要求分差 score_gap）。"""
-    if not boxes:
-        return []
-    pair_set: set[frozenset[str]] = set()
-    for item in pairs or []:
-        if item is None or len(item) < 2:
-            continue
-        pair_set.add(frozenset((str(item[0]), str(item[1]))))
-    if not pair_set:
-        return list(boxes)
-    order = sorted(range(len(boxes)), key=lambda i: float(boxes[i]["score"]), reverse=True)
-    keep: list[int] = []
-    while order:
-        i = order.pop(0)
-        keep.append(i)
-        remain: list[int] = []
-        ai = np.array(boxes[i]["xyxy"], dtype=float)
-        ni = str(boxes[i]["name"])
-        si = float(boxes[i]["score"])
-        for j in order:
-            nj = str(boxes[j]["name"])
-            if frozenset((ni, nj)) not in pair_set:
-                remain.append(j)
-                continue
-            bj = np.array(boxes[j]["xyxy"], dtype=float)
-            sj = float(boxes[j]["score"])
-            if _boxes_overlap(
-                ai, bj, iou_thresh=iou_thresh, ios_thresh=ios_thresh
-            ) and (si - sj) >= score_gap:
-                continue
-            remain.append(j)
-        order = remain
-    return [boxes[i] for i in keep]
-
-
-def apply_post_process_boxes(
-    boxes: list[dict[str, Any]],
-    post_cfg: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
-    """按 predict.post_process 配置做框后处理（同类 NMS 之外）。
-    顺序：suppress_by_class → cross_class_suppress。
-    """
-    if not boxes:
-        return []
-    cfg = post_cfg or {}
-    out = list(boxes)
-
-    by_cls = cfg.get("suppress_by_class") or {}
-    if bool(by_cls.get("enable", False)):
-        for rule in by_cls.get("rules") or []:
-            if not isinstance(rule, dict):
-                continue
-            suppress = rule.get("suppress")
-            by = rule.get("by")
-            if not suppress or not by:
-                continue
-            ios_raw = rule.get("ios")
-            out = suppress_boxes_by_class(
-                out,
-                suppress=str(suppress),
-                by=str(by),
-                iou_thresh=float(rule.get("iou") if rule.get("iou") is not None else 0.3),
-                ios_thresh=float(ios_raw) if ios_raw is not None else None,
-                by_conf=float(rule.get("by_conf") if rule.get("by_conf") is not None else 0.0),
-            )
-
-    cross = cfg.get("cross_class_suppress") or {}
-    if bool(cross.get("enable", False)):
-        pairs_raw = cross.get("pairs") or []
-        pairs: list[list[str]] = []
-        for item in pairs_raw:
-            if isinstance(item, (list, tuple)) and len(item) >= 2:
-                pairs.append([str(item[0]), str(item[1])])
-        ios_raw = cross.get("ios")
-        out = cross_class_suppress_boxes(
-            out,
-            pairs=pairs,
-            iou_thresh=float(cross.get("iou") if cross.get("iou") is not None else 0.3),
-            ios_thresh=float(ios_raw) if ios_raw is not None else None,
-            score_gap=float(
-                cross.get("score_gap") if cross.get("score_gap") is not None else 0.0
-            ),
-        )
-    return out
-
-
 def crop_xyxy_bgr(
     image_bgr: np.ndarray,
     xyxy: list[float] | tuple[float, ...],
@@ -1190,9 +1040,6 @@ class DefectPredictAll:
         self.conf = float(cfg.get("conf") or 0.25)
         self.iou = float(cfg.get("iou") or 0.45)
         post = cfg.get("post_process") or {}
-        if not isinstance(post, dict):
-            post = {}
-        self.post_process = post
         ior_raw = post.get("ior_same")
         self.ior_same = float(ior_raw) if ior_raw is not None else None
         self.default_mm_per_px = float(cfg.get("mm_per_px") or 0.03)
@@ -1573,8 +1420,6 @@ class DefectPredictAll:
         dets = self._detect_bgr(image_bgr, infer_type=kind)
         if self._cls_model is not None:
             dets = self._classify_detections(image_bgr, dets)
-        # 跨类抑制须吃最终类名：放在同类 NMS / 可选二级分类之后、scheme 判定之前
-        dets = apply_post_process_boxes(dets, self.post_process)
         results: list[dict[str, Any]] = []
         for det in dets:
             x1, y1, x2, y2 = det["xyxy"]
