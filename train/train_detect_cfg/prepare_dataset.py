@@ -96,6 +96,28 @@ def discover_subsets(source_root: Path) -> list[Path]:
     return subsets
 
 
+PRESPLIT_VOC_NAMES = ("train", "val", "test")
+
+
+def discover_presplit_voc(source_root: Path) -> dict[str, Path] | None:
+    """若根下含 ``train/``（及可选 ``val/`` ``test/``）且各自为扁平 VOC，返回 split→路径。
+
+    用于已按 8:1:1 等比例划好的包（如 ``cam-all-1105-voc``），准备阶段不再随机重划。
+    """
+    source_root = source_root.resolve()
+    if not source_root.is_dir():
+        raise FileNotFoundError(f"原始数据集目录不存在: {source_root}")
+    train_dir = source_root / "train"
+    if not is_voc_export(train_dir):
+        return None
+    splits: dict[str, Path] = {"train": train_dir}
+    for name in ("val", "test"):
+        child = source_root / name
+        if is_voc_export(child):
+            splits[name] = child
+    return splits
+
+
 def discover_voc_roots(source_root: Path) -> list[Path]:
     """发现扁平 VOC 根（JPEGImages + Annotations）。"""
     source_root = source_root.resolve()
@@ -794,6 +816,26 @@ def _add_totals(dst: dict[str, int], src: dict[str, int]) -> None:
         dst[key] = dst.get(key, 0) + int(value)
 
 
+def _resolve_train_class_names(
+    train_classes: list[str],
+    available: list[str],
+) -> list[str]:
+    names = [str(x).strip() for x in train_classes if str(x).strip()]
+    if not names:
+        names = list(available)
+        if not names:
+            raise ValueError("原始数据中没有可用类别")
+        logger.info("TRAIN_CLASSES 为空，使用全部可用类别: %s", names)
+        return names
+    unknown = [name for name in names if name not in available]
+    if unknown:
+        raise ValueError(
+            "TRAIN_CLASSES 含原始数据中不存在的类别: "
+            f"{unknown}；可用类别: {available}"
+        )
+    return names
+
+
 def _collect_voc_path_list(
     voc_paths: list[Path],
     train_classes: list[str],
@@ -817,19 +859,7 @@ def _collect_voc_path_list(
 
     all_roots = [root for _, roots in groups for root in roots]
     available = collect_available_voc_classes(all_roots)
-    names = [str(x).strip() for x in train_classes if str(x).strip()]
-    if not names:
-        names = list(available)
-        if not names:
-            raise ValueError("原始数据中没有可用类别")
-        logger.info("TRAIN_CLASSES 为空，使用全部可用类别: %s", names)
-    else:
-        unknown = [name for name in names if name not in available]
-        if unknown:
-            raise ValueError(
-                "TRAIN_CLASSES 含原始数据中不存在的类别: "
-                f"{unknown}；可用类别: {available}"
-            )
+    names = _resolve_train_class_names(train_classes, available)
 
     dir_keys = _configured_dir_keys(paths)
     samples: list[SampleRecord] = []
@@ -867,6 +897,164 @@ def _collect_voc_path_list(
     if not samples:
         raise ValueError("按 TRAIN_CLASSES 过滤后没有可用样本")
     return samples, totals, available, all_roots, names
+
+
+def _collect_mixed_voc_paths(
+    voc_paths: list[Path],
+    train_classes: list[str],
+    *,
+    keep_empty_labels: bool,
+    label_format: LabelFormat,
+    val_ratio: float,
+    test_ratio: float,
+    seed: int,
+    split_each_dir: bool,
+) -> tuple[
+    list[SampleRecord],
+    list[SampleRecord],
+    list[SampleRecord],
+    dict[str, int],
+    list[str],
+    list[str],
+    list[str],
+    dict[str, dict[str, int]],
+]:
+    """多项 VOC 混合准备。
+
+    含 ``train/``（及可选 ``val/`` ``test/``）的根沿用预划分；其余根按
+    ``val_ratio``/``test_ratio`` 划分（``split_each_dir`` 时每个配置目录单独划）。
+    预划分样本 ``out_stem`` 带源目录前缀，便于 test 按来源过滤。
+    返回 train/val/test 样本、totals、available、names、source_roots、per_source 计数。
+    """
+    paths = _dedupe_resolved(voc_paths)
+    for path in paths:
+        if not path.is_dir():
+            raise FileNotFoundError(f"原始数据集目录不存在: {path}")
+
+    dir_keys = _configured_dir_keys(paths)
+    presplit_groups: list[tuple[Path, str, dict[str, Path]]] = []
+    ratio_groups: list[tuple[Path, list[Path]]] = []
+    for path in paths:
+        existing = discover_presplit_voc(path)
+        if existing:
+            presplit_groups.append((path, dir_keys[path], existing))
+        else:
+            roots = discover_voc_roots(path)
+            if not roots:
+                raise FileNotFoundError(
+                    "未找到扁平 VOC（需含 JPEGImages/、Annotations/）"
+                    f"或预划分 train/: {path}"
+                )
+            ratio_groups.append((path, roots))
+
+    all_roots: list[Path] = []
+    for _configured, _key, split_map in presplit_groups:
+        all_roots.extend(split_map.values())
+    for _configured, roots in ratio_groups:
+        all_roots.extend(roots)
+    available = collect_available_voc_classes(all_roots)
+    names = _resolve_train_class_names(train_classes, available)
+
+    totals = _empty_totals()
+    train_samples: list[SampleRecord] = []
+    val_samples: list[SampleRecord] = []
+    test_samples: list[SampleRecord] = []
+    per_source: dict[str, dict[str, int]] = {}
+
+    for configured, group_key, split_map in presplit_groups:
+
+        def subset_for(
+            voc_root: Path,
+            _split_map: dict[str, Path] = split_map,
+        ) -> str:
+            for name, path in _split_map.items():
+                if path.resolve() == voc_root.resolve():
+                    return name
+            return "train"
+
+        def stem_prefix_for(
+            _voc_root: Path,
+            _key: str = group_key,
+        ) -> str | None:
+            return _key
+
+        part, part_totals, _ = collect_voc_samples(
+            list(split_map.values()),
+            configured,
+            names,
+            keep_empty_labels=keep_empty_labels,
+            label_format=label_format,
+            check_unknown=False,
+            subset_for=subset_for,
+            stem_prefix_for=stem_prefix_for,
+        )
+        _add_totals(totals, part_totals)
+        by_split: dict[str, list[SampleRecord]] = {
+            name: [] for name in PRESPLIT_VOC_NAMES
+        }
+        for sample in part:
+            key = sample.subset if sample.subset in by_split else "train"
+            by_split[key].append(sample)
+        train_samples.extend(by_split["train"])
+        val_samples.extend(by_split["val"])
+        test_samples.extend(by_split["test"])
+        per_source[group_key] = {
+            "train": len(by_split["train"]),
+            "val": len(by_split["val"]),
+            "test": len(by_split["test"]),
+        }
+        logger.info(
+            "VOC 预划分源 %s splits=%s counts=%s",
+            group_key,
+            ",".join(split_map),
+            per_source[group_key],
+        )
+
+    if ratio_groups:
+        ratio_paths = [configured for configured, _roots in ratio_groups]
+        ratio_samples, ratio_totals, _available, _roots, _names = _collect_voc_path_list(
+            ratio_paths,
+            names,
+            keep_empty_labels=keep_empty_labels,
+            label_format=label_format,
+        )
+        _add_totals(totals, ratio_totals)
+        part_train, part_val, part_test = split_samples(
+            ratio_samples,
+            val_ratio=val_ratio,
+            test_ratio=test_ratio,
+            seed=seed,
+            split_each_dir=split_each_dir,
+        )
+        train_samples.extend(part_train)
+        val_samples.extend(part_val)
+        test_samples.extend(part_test)
+        source_keys = {sample.subset for sample in ratio_samples}
+        for key in sorted(source_keys):
+            per_source[key] = {
+                "train": sum(1 for s in part_train if s.subset == key),
+                "val": sum(1 for s in part_val if s.subset == key),
+                "test": sum(1 for s in part_test if s.subset == key),
+            }
+        logger.info(
+            "VOC 比例划分源 %s 个，split_each_dir=%s",
+            len(ratio_paths),
+            split_each_dir,
+        )
+
+    if not train_samples:
+        raise ValueError("划分后训练集为空，请降低 VAL_RATIO / TEST_RATIO 或检查源目录")
+    source_roots = [str(path) for path in paths]
+    return (
+        train_samples,
+        val_samples,
+        test_samples,
+        totals,
+        available,
+        names,
+        source_roots,
+        per_source,
+    )
 
 
 def write_data_yaml(
@@ -942,6 +1130,7 @@ def prepare_dataset(
     label_format: LabelFormat = "detect",
     voc_paths: list[str | Path] | None = None,
     split_each_dir: bool = True,
+    use_existing_splits: bool = False,
 ) -> dict[str, Any]:
     """按配置类别过滤原始导出包或扁平 VOC，写出 YOLO11 检测或 OBB 训练目录。
 
@@ -949,6 +1138,8 @@ def prepare_dataset(
     val_ratio / test_ratio 为划分比例，二者之和须小于 1。
     ``voc_paths`` 多于一项时按配置目录合并；``split_each_dir`` 为真时每个目录单独划分再合并，
     为假时全部样本打乱后一次划分。单项 VOC / YOLO 在开关为真时仍按发现到的子包分层。
+    ``use_existing_splits=True``：单项时要求该根已有 ``train/``（及可选 ``val/`` ``test/``）并沿用；
+    多项时对**已含 train/** 的根沿用预划分，其余根仍按比例划分后合并。
     """
     if label_format not in {"detect", "obb"}:
         raise ValueError(f"不支持的 label_format: {label_format}")
@@ -968,7 +1159,96 @@ def prepare_dataset(
         )
 
     source_roots: list[str] | None = None
-    if len(configured) > 1:
+    existing_split_map: dict[str, Path] | None = None
+    per_source: dict[str, dict[str, int]] | None = None
+    mixed_ready = False
+    train_samples: list[SampleRecord] = []
+    val_samples: list[SampleRecord] = []
+    test_samples: list[SampleRecord] = []
+    samples: list[SampleRecord] = []
+    totals = _empty_totals()
+    available: list[str] = []
+    source_kind = "voc"
+
+    if use_existing_splits and len(configured) > 1:
+        (
+            train_samples,
+            val_samples,
+            test_samples,
+            totals,
+            available,
+            names,
+            source_roots,
+            per_source,
+        ) = _collect_mixed_voc_paths(
+            configured,
+            names,
+            keep_empty_labels=keep_empty_labels,
+            label_format=label_format,
+            val_ratio=val_ratio,
+            test_ratio=test_ratio,
+            seed=seed,
+            split_each_dir=split_each_dir,
+        )
+        banned = set(configured)
+        for path in configured:
+            existing = discover_presplit_voc(path)
+            if existing:
+                banned.update(p.resolve() for p in existing.values())
+            else:
+                banned.update(p.resolve() for p in discover_voc_roots(path))
+        if output_dir.resolve() in banned:
+            raise ValueError(
+                "OUTPUT_DIR 不能与 VOC 源目录相同（会污染 JPEGImages/Annotations）: "
+                f"{output_dir}"
+            )
+        source_root = configured[0]
+        samples = train_samples + val_samples + test_samples
+        mixed_ready = True
+        logger.info(
+            "VOC 混合准备：预划分+比例划分共 %s 个源，split_each_dir=%s",
+            len(configured),
+            split_each_dir,
+        )
+    elif use_existing_splits:
+        root = configured[0] if configured else source_root
+        existing_split_map = discover_presplit_voc(root)
+        if not existing_split_map:
+            raise FileNotFoundError(
+                "use_existing_splits=true 但未找到预划分 VOC"
+                f"（需 {root}/train 含 JPEGImages/、Annotations/）"
+            )
+        banned = {path.resolve() for path in existing_split_map.values()} | {root.resolve()}
+        if output_dir.resolve() in banned:
+            raise ValueError(
+                "OUTPUT_DIR 不能与 VOC 源目录相同（会污染 JPEGImages/Annotations）: "
+                f"{output_dir}"
+            )
+        source_kind = "voc"
+        source_root = root
+        source_roots = [str(root)]
+        subsets = list(existing_split_map.values())
+        if not names:
+            names = collect_available_voc_classes(subsets)
+            if not names:
+                raise ValueError("原始数据中没有可用类别")
+            logger.info("TRAIN_CLASSES 为空，使用全部可用类别: %s", names)
+        samples, totals, available = collect_voc_samples(
+            subsets,
+            source_root,
+            names,
+            keep_empty_labels=keep_empty_labels,
+            label_format=label_format,
+            subset_for=lambda voc_root: next(
+                name for name, path in existing_split_map.items() if path == voc_root
+            ),
+            stem_prefix_for=None,
+        )
+        logger.info(
+            "VOC 预划分 use_existing_splits splits=%s",
+            ",".join(existing_split_map),
+        )
+    elif len(configured) > 1:
         samples, totals, available, subsets, names = _collect_voc_path_list(
             configured,
             names,
@@ -1014,13 +1294,26 @@ def prepare_dataset(
             keep_empty_labels=keep_empty_labels,
             label_format=label_format,
         )
-    train_samples, val_samples, test_samples = split_samples(
-        samples,
-        val_ratio=val_ratio,
-        test_ratio=test_ratio,
-        seed=seed,
-        split_each_dir=split_each_dir,
-    )
+
+    if not mixed_ready:
+        if existing_split_map is not None:
+            by_split: dict[str, list[SampleRecord]] = {
+                name: [] for name in PRESPLIT_VOC_NAMES
+            }
+            for sample in samples:
+                key = sample.subset if sample.subset in by_split else "train"
+                by_split[key].append(sample)
+            train_samples = by_split["train"]
+            val_samples = by_split["val"]
+            test_samples = by_split["test"]
+        else:
+            train_samples, val_samples, test_samples = split_samples(
+                samples,
+                val_ratio=val_ratio,
+                test_ratio=test_ratio,
+                seed=seed,
+                split_each_dir=split_each_dir,
+            )
     if not train_samples:
         raise ValueError("划分后训练集为空，请降低 VAL_RATIO / TEST_RATIO")
 
@@ -1050,6 +1343,21 @@ def prepare_dataset(
     for sample in samples:
         if sample.subset not in subset_labels:
             subset_labels.append(sample.subset)
+
+    test_source_map: dict[str, str] = {}
+    for sample in test_samples:
+        source = sample.subset
+        if source in PRESPLIT_VOC_NAMES:
+            # 预划分单项未加源前缀时：无法从 subset 区分；混合模式 stem 已带源前缀
+            prefix = sample.out_stem.split("__", 1)[0] if "__" in sample.out_stem else source
+            source = prefix
+        test_source_map[sample.out_stem] = source
+    if test_source_map:
+        (output_dir / "test_source_map.json").write_text(
+            json.dumps(test_source_map, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
     stats: dict[str, Any] = {
         "source_root": str(source_root.resolve()),
         "output_dir": str(output_dir.resolve()),
@@ -1062,6 +1370,9 @@ def prepare_dataset(
         "images_val": len(val_samples),
         "images_test": len(test_samples),
         "boxes_by_class": _sum_box_counts(samples, names),
+        "boxes_train": _sum_box_counts(train_samples, names),
+        "boxes_val": _sum_box_counts(val_samples, names),
+        "boxes_test": _sum_box_counts(test_samples, names),
         "empty_classes": empty_classes,
         "kept_obb4": totals["obb4"],
         "converted_polygons": totals["polygon"],
@@ -1075,9 +1386,16 @@ def prepare_dataset(
         "test_ratio": test_ratio,
         "seed": seed,
         "split_each_dir": split_each_dir,
+        "use_existing_splits": use_existing_splits,
     }
+    if existing_split_map is not None:
+        stats["existing_splits"] = {
+            name: str(path) for name, path in existing_split_map.items()
+        }
     if source_roots:
         stats["source_roots"] = source_roots
+    if per_source:
+        stats["per_source"] = per_source
     (output_dir / "stats.json").write_text(
         json.dumps(stats, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

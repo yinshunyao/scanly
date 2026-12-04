@@ -10,12 +10,13 @@ Python 调试页（Gradio）保留在原 `defects/predict/`，本需求的 Go �
 2. 在 `scanly/defects/predict_go/` 用 Go 加载加密 ONNX，提供与现网一致的 HTTP 推理契约（无 Gradio）。
 3. 用 Python 签发 License：每份可配置 GPU 列表；每张卡绑定 uuid、name、serial 三项，Go 校验签名、有效期与本机 GPU 全字段后才解密模型。
 4. 提供现场可独立阅读的帮助与运行说明（导出、加密、签发、启动、接口）。
+5. Go / Python 冒烟支持 **RT-DETRv2** 加密 ONNX（双输入 `images`+`orig_target_sizes`，输出 `labels`/`boxes`/`scores`），与 YOLO OBB 共用同一套 HTTP / License / 密文格式；交付可切换 v3.3.16（三类 detect）配置。
 
 # 要求
 
 ## 功能性要求
 
-1. **导出**：`scanly/train/convert_2_onnx.py` 与 `train.py` / `train_obb.py` 同目录、同样用 `__main__` 变量入口（不强制 argparse）。可指定 `.pt` 路径、`detect`/`obb`、`imgsz`。导出后写出类别元数据。
+1. **导出**：`scanly/train/convert_2_onnx.py` 与 `train.py` / `train_obb.py` 同目录、同样用 `__main__` 变量入口（不强制 argparse）。可指定 `.pt` 路径、`detect`/`obb`、`imgsz`。导出后写出类别元数据。RT-DETRv2 明文 ONNX 由 `export_core` / 训练导出；再经 `predict_go/tools/encrypt_onnx.py` 打成 `.onnx.enc` + meta（`kind=rtdetr`）。
 2. **半精度导出**：支持 Ultralytics `half=True` 导出 FP16 ONNX，用于 GPU 推理加速；元数据须标明精度（`fp16` / `fp32`）。半精度导出须在 GPU 设备上执行（Ultralytics 约束）。Go / Python 推理须按模型输入输出 dtype 喂数与解码，兼容既有 FP32 与 FP16 密文。
 3. **推理后端切换**：`predict.json` 的 `device` 支持 `cpu` / `cuda` / `tensorrt`（别名 `trt`、`trt_fp16`）。`tensorrt` 时启用 ONNX Runtime **TensorRT EP**，默认打开 FP16（`trt_fp16_enable`），并支持引擎缓存目录 `trt_engine_cache_path`；要求会话实际使用 TensorRT（失败不得静默当已加速成功）。Python 冒烟与 Go 产线均须支持该切换。
 4. **性能对比脚本**：在 `scanly/defects/test/` 提供 Python 脚本，可对 FP32 / FP16 加密（或明文）ONNX 做同图 warmup + 计时，输出延迟统计与相对加速比（`__main__` 变量入口，不强制 argparse）；`DEVICE` 可切到 `tensorrt`。
@@ -48,6 +49,7 @@ Python 调试页（Gradio）保留在原 `defects/predict/`，本需求的 Go �
 - ONNX 半精度（FP16）导出：`convert_2_onnx.py` 的 `HALF`；meta `precision`；Go / Python 兼容 float16 I/O
 - FP32/FP16 ONNX 推理性能对比脚本：`scanly/defects/test/test_onnx_infer_perf.py`
 - `device=tensorrt`：Python / Go 启用 TensorRT EP + FP16，配置与性能脚本对齐
+- Go / Python 冒烟支持 RT-DETRv2 引擎；默认配置切到 v3.3.16（`infer_type=detect`，`conf=0.53`）；`tools/encrypt_onnx.py` 加密已有 ONNX
 
 ## 问题
 

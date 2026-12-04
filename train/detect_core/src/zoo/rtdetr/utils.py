@@ -2,11 +2,85 @@
 """
 
 import math
+import os
 from typing import List
 
 import torch 
 import torch.nn as nn
 import torch.nn.functional as F 
+
+
+def bilinear_grid_sample(
+    im: torch.Tensor, grid: torch.Tensor, align_corners: bool = False
+) -> torch.Tensor:
+    """纯 Torch 双线性采样，导出 ONNX 时避免 ``GridSample``（RKNN 2.3.2 不支持）。
+
+    语义对齐 ``F.grid_sample(..., mode='bilinear', padding_mode='zeros')``。
+    改编自 mmcv ``bilinear_grid_sample``。
+    """
+    n, c, h, w = im.shape
+    gn, gh, gw, _ = grid.shape
+    assert n == gn
+
+    x = grid[:, :, :, 0]
+    y = grid[:, :, :, 1]
+
+    if align_corners:
+        x = ((x + 1) / 2) * (w - 1)
+        y = ((y + 1) / 2) * (h - 1)
+    else:
+        x = ((x + 1) * w - 1) / 2
+        y = ((y + 1) * h - 1) / 2
+
+    x = x.reshape(n, -1)
+    y = y.reshape(n, -1)
+
+    x0 = torch.floor(x)
+    y0 = torch.floor(y)
+    x1 = x0 + 1
+    y1 = y0 + 1
+
+    wa = ((x1 - x) * (y1 - y)).unsqueeze(1)
+    wb = ((x1 - x) * (y - y0)).unsqueeze(1)
+    wc = ((x - x0) * (y1 - y)).unsqueeze(1)
+    wd = ((x - x0) * (y - y0)).unsqueeze(1)
+
+    im_padded = F.pad(im, pad=[1, 1, 1, 1], mode="constant", value=0)
+    padded_h = h + 2
+    padded_w = w + 2
+    x0 = (x0 + 1).clamp(0, padded_w - 1).long()
+    x1 = (x1 + 1).clamp(0, padded_w - 1).long()
+    y0 = (y0 + 1).clamp(0, padded_h - 1).long()
+    y1 = (y1 + 1).clamp(0, padded_h - 1).long()
+
+    im_padded = im_padded.view(n, c, -1)
+    x0_y0 = (x0 + y0 * padded_w).unsqueeze(1).expand(-1, c, -1)
+    x0_y1 = (x0 + y1 * padded_w).unsqueeze(1).expand(-1, c, -1)
+    x1_y0 = (x1 + y0 * padded_w).unsqueeze(1).expand(-1, c, -1)
+    x1_y1 = (x1 + y1 * padded_w).unsqueeze(1).expand(-1, c, -1)
+
+    Ia = torch.gather(im_padded, 2, x0_y0)
+    Ib = torch.gather(im_padded, 2, x0_y1)
+    Ic = torch.gather(im_padded, 2, x1_y0)
+    Id = torch.gather(im_padded, 2, x1_y1)
+    return (Ia * wa + Ib * wb + Ic * wc + Id * wd).reshape(n, c, gh, gw)
+
+
+def _sample_grid(
+    value_l: torch.Tensor, sampling_grid_l: torch.Tensor
+) -> torch.Tensor:
+    """训练默认 ``F.grid_sample``；RKNN 导出设 ``RTDETR_RKNN_BILINEAR_SAMPLE=1``。"""
+    if os.environ.get("RTDETR_RKNN_BILINEAR_SAMPLE", "").strip() == "1":
+        return bilinear_grid_sample(
+            value_l, sampling_grid_l, align_corners=False
+        )
+    return F.grid_sample(
+        value_l,
+        sampling_grid_l,
+        mode="bilinear",
+        padding_mode="zeros",
+        align_corners=False,
+    )
 
 
 def inverse_sigmoid(x: torch.Tensor, eps: float=1e-5) -> torch.Tensor:
@@ -47,12 +121,7 @@ def deformable_attention_core_func(value, value_spatial_shapes, sampling_locatio
         sampling_grid_l_ = sampling_grids[:, :, :, level].permute(
             0, 2, 1, 3, 4).flatten(0, 1)
         # N_*M_, D_, Lq_, P_
-        sampling_value_l_ = F.grid_sample(
-            value_l_,
-            sampling_grid_l_,
-            mode='bilinear',
-            padding_mode='zeros',
-            align_corners=False)
+        sampling_value_l_ = _sample_grid(value_l_, sampling_grid_l_)
         sampling_value_list.append(sampling_value_l_)
     # (N_, Lq_, M_, L_, P_) -> (N_, M_, Lq_, L_, P_) -> (N_*M_, 1, Lq_, L_*P_)
     attention_weights = attention_weights.permute(0, 2, 1, 3, 4).reshape(
@@ -105,12 +174,7 @@ def deformable_attention_core_func_v2(\
         sampling_grid_l: torch.Tensor = sampling_locations_list[level]
 
         if method == 'default':
-            sampling_value_l = F.grid_sample(
-                value_l, 
-                sampling_grid_l, 
-                mode='bilinear', 
-                padding_mode='zeros', 
-                align_corners=False)
+            sampling_value_l = _sample_grid(value_l, sampling_grid_l)
         
         elif method == 'discrete':
             # n * m, seq, n, 2

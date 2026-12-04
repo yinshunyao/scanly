@@ -22,6 +22,7 @@ from train_detect_cfg.load_cfg import (  # noqa: E402
     resolve_prepare_source,
     split_each_dir_enabled,
     split_ratios,
+    use_existing_splits_enabled,
 )
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,18 @@ def resolve_device() -> str:
     if torch.cuda.is_available():
         return "cuda:0"
     return "cpu"
+
+
+def force_workers_for_runtime(workers: int) -> int:
+    """Windows / pyfernet 临时目录下强制 workers=0，避免 DataLoader 子进程找不到主脚本。"""
+    main_file = str(getattr(sys.modules.get("__main__"), "__file__", "") or "")
+    under_pyfernet = "pyfernet" in main_file.lower()
+    if sys.platform == "win32" or under_pyfernet:
+        where = "Windows" if sys.platform == "win32" else "pyfernet 临时目录"
+        if int(workers) != 0:
+            logger.info("%s：workers %s -> 0", where, workers)
+        return 0
+    return int(workers)
 
 
 def assert_prepared_dataset(output_dir: Path) -> Path:
@@ -209,11 +222,13 @@ def main(
     label_format: str = "detect",
     task: str = "detect",
     split_each_dir: bool = True,
+    use_existing_splits: bool = False,
     voc_paths: list[Path] | None = None,
     run_name: str | None = None,
     extra_kwargs: dict[str, Any] | None = None,
 ) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    workers = force_workers_for_runtime(workers)
 
     if not skip_prepare:
         stats = prepare_dataset(
@@ -228,6 +243,7 @@ def main(
             label_format=label_format,  # type: ignore[arg-type]
             voc_paths=voc_paths,
             split_each_dir=split_each_dir,
+            use_existing_splits=use_existing_splits,
         )
         logger.info("数据集统计:\n%s", json.dumps(stats, ensure_ascii=False, indent=2))
         if prepare_only:
@@ -299,6 +315,7 @@ def main_from_config(config_path: str | Path | None = None) -> None:
         test_ratio=test_ratio,
         seed=seed,
         split_each_dir=split_each_dir_enabled(cfg),
+        use_existing_splits=use_existing_splits_enabled(cfg),
         voc_paths=voc_paths,
         keep_empty_labels=bool(cfg.get("keep_empty_labels", False)),
         copy_images=bool(cfg.get("copy_images", True)),

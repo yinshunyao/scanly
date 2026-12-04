@@ -17,7 +17,20 @@ _TRAIN_DIR = Path(__file__).resolve().parent
 if str(_TRAIN_DIR) not in sys.path:
     sys.path.insert(0, str(_TRAIN_DIR))
 
-from test import assert_split_ready, resolve_model_path  # noqa: E402
+# 同目录 ``test.py`` 与标准库 ``test`` 包撞名；按文件路径加载，避免 pyfernet / site-packages 抢到 stdlib。
+import importlib.util  # noqa: E402
+
+_test_spec = importlib.util.spec_from_file_location(
+    "scanly_train_test_helpers",
+    _TRAIN_DIR / "test.py",
+)
+if _test_spec is None or _test_spec.loader is None:
+    raise ImportError(f"无法加载 {_TRAIN_DIR / 'test.py'}")
+_test_mod = importlib.util.module_from_spec(_test_spec)
+_test_spec.loader.exec_module(_test_mod)
+assert_split_ready = _test_mod.assert_split_ready
+resolve_model_path = _test_mod.resolve_model_path
+
 from test_core_vis import VisWriter, fold_latency, format_latency, unwrap_dataset  # noqa: E402
 from train import resolve_device, sync_data_yaml_path  # noqa: E402
 from train_core import (  # noqa: E402

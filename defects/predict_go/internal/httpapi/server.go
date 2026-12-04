@@ -32,6 +32,8 @@ func New(svc *pipeline.Service, licStat license.Status) http.Handler {
 	mux.HandleFunc("POST /v1/scheme", s.putScheme)
 	mux.HandleFunc("POST /v1/predict", s.predict)
 	mux.HandleFunc("POST /scanly_predict", s.predict)
+	mux.HandleFunc("POST /v1/chat/completions", s.chatCompletions)
+	mux.HandleFunc("POST /chat/completions", s.chatCompletions)
 	return mux
 }
 
@@ -48,6 +50,8 @@ func (s *Server) root(w http.ResponseWriter, _ *http.Request) {
 			"PUT|POST /v1/scheme",
 			"POST /v1/predict",
 			"POST /scanly_predict",
+			"POST /v1/chat/completions",
+			"POST /chat/completions",
 		},
 	})
 }

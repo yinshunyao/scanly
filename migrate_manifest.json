@@ -1,0 +1,42 @@
+{
+  "local_source_dir": "/Users/shunyaoyin/Documents/ai-company/scanly/样本数据",
+  "target_dir": "/mnt/MacHDD/scanly样本/",
+  "status": "done",
+  "completed_at": "2026-11-18T17:01:00+08:00",
+  "active_local": "/Users/shunyaoyin/Documents/ai-company/scanly/samples",
+  "retain_local_meta": [
+    "Categories.json",
+    "样本说明.md",
+    "样本训练.md",
+    "归档说明.md"
+  ],
+  "archived": [
+    "cam-all-0901_voc",
+    "测试_voc_xml",
+    "scanly-class",
+    "测试",
+    "cam-all-0901",
+    "output",
+    "GlueGap",
+    "inputImages(2)",
+    "cam-all-0901_voc_bak",
+    "GlueSeam",
+    "cam123-0820",
+    "ls_converted",
+    "Tackless",
+    "cam-all-0901_voc_xml",
+    "came-split-0906-voc",
+    "样例",
+    "Categories.json",
+    "样本说明.md",
+    "样本训练.md",
+    "labels.zip",
+    "scanly-class.zip",
+    "ls_converted.zip",
+    "1105-test.zip",
+    "测试.zip",
+    "汇总1118.zip",
+    "标注要求.docx"
+  ],
+  "note": "exFAT cluster waste makes remote du larger than local; file counts matched except GlueGap/GlueSeam remote had a few leftover files from earlier copies."
+}

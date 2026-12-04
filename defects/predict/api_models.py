@@ -167,10 +167,16 @@ class ObbGeometry(BaseModel):
 
 
 class DefectItem(BaseModel):
-    name: str = Field(..., description="AI 标签，如 GlueSeam")
+    name: str = Field(..., description="AI 标签，如 GlueSeam（启用分类时为分类结果）")
     cn_name: str = Field("", description="中文名，如 胶缝")
-    score: float = Field(..., description="置信度")
+    score: float = Field(..., description="置信度（启用分类时为分类置信度）")
     infer_type: str = Field("obb", description="detect 或 obb；缺省与服务默认一致")
+    det_name: str | None = Field(
+        None, description="启用二级分类时：检测原类名；未启用则无此字段"
+    )
+    det_score: float | None = Field(
+        None, description="启用二级分类时：检测原置信度；未启用则无此字段"
+    )
     location: BBoxLocation
     obb: ObbGeometry | None = Field(
         None,
@@ -280,6 +286,10 @@ class HealthResponse(BaseModel):
     infer_type: str = Field("obb", description="配置默认推理类型；缺省 obb")
     detect_loaded: bool = False
     obb_loaded: bool = False
+    cls_enable: bool = Field(False, description="是否配置启用检出后分类")
+    cls_loaded: bool = Field(False, description="分类模型是否已加载")
+    cls_backend: str = Field("", description="分类后端，如 vlm")
+    cls_model_path: str = Field("", description="分类权重路径")
     model_path: str = ""
     obb_model_path: str = ""
     scheme_name: str = ""

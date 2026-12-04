@@ -56,6 +56,36 @@ English names match training `classes.txt` / Label Studio values. Roles follow `
 
 Default `train_classes` in `train/train_detect_cfg/data_cfg.json` is three classes: **`GlueSeam`**, **`Tackless`**, **`GlueGap`**. Other classes remain in the catalog and datasets; enable them via `train_classes` when needed. Sample counts: `样本数据/样本说明.md`.
 
+## Latest best results (v3.3)
+
+Same-data main delivery pick: **v3.3.1** (RT-DETRv2 r34, three classes). Weights: `3.3.1.pth` / `3.3.1.onnx`. Eval protocol: full-score COCO AP on the held-out test split; working point conf **0.5**, IoU **0.5**. Analyzed 2026-10-28.
+
+| Metric | v3.3.1 |
+|:---|---:|
+| Select epoch (val) | 33 |
+| val mAP50-95 | **0.391** |
+| val mAP50 | 0.783 |
+| test mAP50-95 | **0.356** |
+| test box recall | 0.765 |
+| test box precision | 0.789 |
+| test box F1 | 0.777 |
+| Images with ≥1 hit (has GT) | **212 / 234** |
+
+Per-class val AP (selection): GlueSeam **0.367**, Tackless **0.439**, GlueGap **0.366**.  
+GlueGap remains the weakest at the 0.5 working point (box recall ≈ **0.667** on the old test set).
+
+Suggested thresholds (same test, F1-oriented): unified ≈ **0.63**, or GlueSeam ≈ **0.63** + Tackless ≈ **0.56**. Online latency (CUDA ORT, warmed HTTP) ≈ **33–38 ms**/image; CPU ONNX ≈ **640 ms**/image.
+
+| Other v3.3 runs | Role |
+|:---|:---|
+| v3.3.3 (RF-DETR Nano) | Cleaner at default 0.5, lower recall / lower test AP (**0.308**) |
+| v3.3.5 (r34 + GlueGap 1028) | GlueGap pack 1028; GlueGap **not** improved (test AP ≈ **0.331** vs 0.336) |
+| v3.3.6 (r34 + GlueGap 1029) | GlueGap pack `B01…B06-1029` (B05 relabel); training — not a delivery pick until archived |
+| v3.3.7 (r34 + GlueGap 1030) | GlueGap pack `B01…B06-1030` (B05/B06 relabel); queued after 3.3.6 |
+| v3.3.2 / v3.3.4 | Single-class r34 / YOLO11m — not the delivery pick |
+
+Detail tables live in the local training archive under `v3.3/` (e.g. `v3.3.1/结论.md`, `v3.3/说明.md`). Do not compare absolute scores across different GlueGap packs.
+
 ## Layout
 
 | Path | Description |

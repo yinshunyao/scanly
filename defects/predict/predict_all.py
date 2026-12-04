@@ -121,6 +121,23 @@ def _iou_xyxy(a: np.ndarray, b: np.ndarray) -> float:
     return float(inter / union) if union > 0 else 0.0
 
 
+def _ios_xyxy(a: np.ndarray, b: np.ndarray) -> float:
+    """Intersection over Smaller-area: 小框被大框套住的比例。用于去掉同位置重复小框。"""
+    ix1 = max(a[0], b[0])
+    iy1 = max(a[1], b[1])
+    ix2 = min(a[2], b[2])
+    iy2 = min(a[3], b[3])
+    iw = max(0.0, ix2 - ix1)
+    ih = max(0.0, iy2 - iy1)
+    inter = iw * ih
+    if inter <= 0:
+        return 0.0
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    smaller = min(area_a, area_b)
+    return float(inter / smaller) if smaller > 0 else 0.0
+
+
 def _as_float_list(value: Any) -> list[float]:
     if hasattr(value, "tolist"):
         value = value.tolist()
@@ -221,8 +238,15 @@ def _parse_obb_pred(
 
 
 def nms_boxes(
-    boxes: list[dict[str, Any]], iou_thresh: float
+    boxes: list[dict[str, Any]],
+    iou_thresh: float,
+    *,
+    ior_same: float | None = None,
 ) -> list[dict[str, Any]]:
+    """同类去重：
+    - 默认 IoU>=iou_thresh 去重（经典 NMS）
+    - 若给 ior_same（0~1）：同类小框被大框套住 IoS>=ior_same 时也删掉
+    """
     if not boxes:
         return []
     order = sorted(range(len(boxes)), key=lambda i: float(boxes[i]["score"]), reverse=True)
@@ -235,24 +259,261 @@ def nms_boxes(
         for j in order:
             bj = np.array(boxes[j]["xyxy"], dtype=float)
             same = str(boxes[i]["name"]) == str(boxes[j]["name"])
-            if same and _iou_xyxy(ai, bj) >= iou_thresh:
+            if not same:
+                remain.append(j); continue
+            if _iou_xyxy(ai, bj) >= iou_thresh:
+                continue
+            if ior_same is not None and _ios_xyxy(ai, bj) >= ior_same:
                 continue
             remain.append(j)
         order = remain
     return [boxes[i] for i in keep]
 
 
+def _boxes_overlap(
+    a: np.ndarray,
+    b: np.ndarray,
+    *,
+    iou_thresh: float,
+    ios_thresh: float | None,
+) -> bool:
+    if _iou_xyxy(a, b) >= iou_thresh:
+        return True
+    if ios_thresh is not None and _ios_xyxy(a, b) >= ios_thresh:
+        return True
+    return False
+
+
+def suppress_boxes_by_class(
+    boxes: list[dict[str, Any]],
+    *,
+    suppress: str,
+    by: str,
+    iou_thresh: float = 0.3,
+    ios_thresh: float | None = None,
+    by_conf: float = 0.0,
+) -> list[dict[str, Any]]:
+    """用 by 类框抑制 suppress 类框（不比分数；重叠即删 suppress）。
+    by 框须 score>=by_conf 才参与抑制。参数均由调用方传入配置。
+    """
+    if not boxes:
+        return []
+    anchors = [
+        b
+        for b in boxes
+        if str(b.get("name")) == str(by) and float(b.get("score") or 0.0) >= by_conf
+    ]
+    if not anchors:
+        return list(boxes)
+    kept: list[dict[str, Any]] = []
+    for box in boxes:
+        if str(box.get("name")) != str(suppress):
+            kept.append(box)
+            continue
+        xy = np.array(box["xyxy"], dtype=float)
+        hit = False
+        for anchor in anchors:
+            if _boxes_overlap(
+                xy,
+                np.array(anchor["xyxy"], dtype=float),
+                iou_thresh=iou_thresh,
+                ios_thresh=ios_thresh,
+            ):
+                hit = True
+                break
+        if not hit:
+            kept.append(box)
+    return kept
+
+
+def cross_class_suppress_boxes(
+    boxes: list[dict[str, Any]],
+    *,
+    pairs: list[tuple[str, str]] | list[list[str]],
+    iou_thresh: float = 0.3,
+    ios_thresh: float | None = None,
+    score_gap: float = 0.0,
+) -> list[dict[str, Any]]:
+    """易混类对跨类抑制：仅名单内异类重叠时，保留更高分，丢掉低分（可要求分差 score_gap）。"""
+    if not boxes:
+        return []
+    pair_set: set[frozenset[str]] = set()
+    for item in pairs or []:
+        if item is None or len(item) < 2:
+            continue
+        pair_set.add(frozenset((str(item[0]), str(item[1]))))
+    if not pair_set:
+        return list(boxes)
+    order = sorted(range(len(boxes)), key=lambda i: float(boxes[i]["score"]), reverse=True)
+    keep: list[int] = []
+    while order:
+        i = order.pop(0)
+        keep.append(i)
+        remain: list[int] = []
+        ai = np.array(boxes[i]["xyxy"], dtype=float)
+        ni = str(boxes[i]["name"])
+        si = float(boxes[i]["score"])
+        for j in order:
+            nj = str(boxes[j]["name"])
+            if frozenset((ni, nj)) not in pair_set:
+                remain.append(j)
+                continue
+            bj = np.array(boxes[j]["xyxy"], dtype=float)
+            sj = float(boxes[j]["score"])
+            if _boxes_overlap(
+                ai, bj, iou_thresh=iou_thresh, ios_thresh=ios_thresh
+            ) and (si - sj) >= score_gap:
+                continue
+            remain.append(j)
+        order = remain
+    return [boxes[i] for i in keep]
+
+
+def apply_post_process_boxes(
+    boxes: list[dict[str, Any]],
+    post_cfg: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """按 predict.post_process 配置做框后处理（同类 NMS 之外）。
+    顺序：suppress_by_class → cross_class_suppress。
+    """
+    if not boxes:
+        return []
+    cfg = post_cfg or {}
+    out = list(boxes)
+
+    by_cls = cfg.get("suppress_by_class") or {}
+    if bool(by_cls.get("enable", False)):
+        for rule in by_cls.get("rules") or []:
+            if not isinstance(rule, dict):
+                continue
+            suppress = rule.get("suppress")
+            by = rule.get("by")
+            if not suppress or not by:
+                continue
+            ios_raw = rule.get("ios")
+            out = suppress_boxes_by_class(
+                out,
+                suppress=str(suppress),
+                by=str(by),
+                iou_thresh=float(rule.get("iou") if rule.get("iou") is not None else 0.3),
+                ios_thresh=float(ios_raw) if ios_raw is not None else None,
+                by_conf=float(rule.get("by_conf") if rule.get("by_conf") is not None else 0.0),
+            )
+
+    cross = cfg.get("cross_class_suppress") or {}
+    if bool(cross.get("enable", False)):
+        pairs_raw = cross.get("pairs") or []
+        pairs: list[list[str]] = []
+        for item in pairs_raw:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                pairs.append([str(item[0]), str(item[1])])
+        ios_raw = cross.get("ios")
+        out = cross_class_suppress_boxes(
+            out,
+            pairs=pairs,
+            iou_thresh=float(cross.get("iou") if cross.get("iou") is not None else 0.3),
+            ios_thresh=float(ios_raw) if ios_raw is not None else None,
+            score_gap=float(
+                cross.get("score_gap") if cross.get("score_gap") is not None else 0.0
+            ),
+        )
+    return out
+
+
+def crop_xyxy_bgr(
+    image_bgr: np.ndarray,
+    xyxy: list[float] | tuple[float, ...],
+    *,
+    pad_ratio: float = 0.05,
+) -> np.ndarray | None:
+    """按外接框裁剪；pad_ratio 相对短边外扩。失败返回 None。"""
+    if image_bgr is None or image_bgr.size == 0:
+        return None
+    h, w = image_bgr.shape[:2]
+    x1, y1, x2, y2 = [float(v) for v in xyxy[:4]]
+    bw = max(x2 - x1, 1.0)
+    bh = max(y2 - y1, 1.0)
+    pad = max(min(bw, bh) * float(pad_ratio), 0.0)
+    left = max(int(np.floor(x1 - pad)), 0)
+    top = max(int(np.floor(y1 - pad)), 0)
+    right = min(int(np.ceil(x2 + pad)), w)
+    bottom = min(int(np.ceil(y2 + pad)), h)
+    if right <= left or bottom <= top:
+        return None
+    crop = np.ascontiguousarray(image_bgr[top:bottom, left:right])
+    return crop if crop.size else None
+
+
 _BUNDLED_FONT = _PREDICT_DIR / "fonts" / "NotoSansSC-label.ttf"
 
 
+_FONT_CMAP_CACHE: dict[str, set[int] | None] = {}
+
+
+def _font_cmap(font: Any) -> set[int] | None:
+    """读字体 cmap；.notdef 仍有 mask 宽度，缺字只能靠 cmap 判断。"""
+    path = str(getattr(font, "path", "") or "")
+    if not path:
+        return None
+    if path in _FONT_CMAP_CACHE:
+        return _FONT_CMAP_CACHE[path]
+    cmap: set[int] | None
+    try:
+        from fontTools.ttLib import TTFont
+
+        index = int(getattr(font, "index", 0) or 0)
+        tt = TTFont(path, fontNumber=index) if path.lower().endswith(".ttc") else TTFont(path)
+        best = tt.getBestCmap() or {}
+        cmap = {int(k) for k in best.keys()}
+    except Exception:
+        cmap = None
+    _FONT_CMAP_CACHE[path] = cmap
+    return cmap
+
+
+def _can_draw_text(font: Any, text: str, *, size: int = 18) -> bool:
+    """字体能否画出 text。优先 cmap；无 fontTools 时退回 bbox 启发式。"""
+    if font is None or not text:
+        return False
+    cmap = _font_cmap(font)
+    if cmap is not None:
+        for ch in text:
+            if ch.isspace():
+                continue
+            if ord(ch) not in cmap:
+                return False
+        return True
+    try:
+        if hasattr(font, "getbbox"):
+            box = font.getbbox(text)
+            return bool(box) and (box[2] - box[0]) >= max(len(text), 1) * max(
+                int(size * 0.2), 2
+            )
+        return True
+    except Exception:
+        return False
+
+
 def _resolve_cjk_font(size: int = 18) -> Any:
-    """解析可绘制中文的字体。优先随包子集，再找系统字体；失败时告警并回退。"""
+    """解析可绘制中文的字体。优先系统全量 CJK（含「其它」等），随包子集作离线后备。"""
     if ImageFont is None:
         return None
 
     candidates = [
+        # Linux / Ubuntu：全量字形优先（随包子集缺「其/它」等会画成方框）
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/arphic/uming.ttc",
+        "/usr/share/fonts/truetype/arphic/ukai.ttc",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        # 随包子集：离线/无系统字体时用；不含「其它」等字
         str(_BUNDLED_FONT),
-        # macOS（新系统常无 PingFang.ttc 单文件路径）
+        # macOS
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
         "/System/Library/Fonts/STHeiti Medium.ttc",
         "/System/Library/Fonts/STHeiti Light.ttc",
@@ -265,17 +526,6 @@ def _resolve_cjk_font(size: int = 18) -> Any:
         "C:/Windows/Fonts/msyhbd.ttc",
         "C:/Windows/Fonts/simhei.ttf",
         "C:/Windows/Fonts/simsun.ttc",
-        # Linux / Ubuntu 常见中文字体
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-        "/usr/share/fonts/truetype/arphic/uming.ttc",
-        "/usr/share/fonts/truetype/arphic/ukai.ttc",
-        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
-        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
     ]
     # 额外扫描常见目录，兼容 fonts-noto-cjk / fonts-wqy 包安装布局
     for root in (
@@ -297,17 +547,8 @@ def _resolve_cjk_font(size: int = 18) -> Any:
                 text = str(hit)
                 if text not in candidates:
                     candidates.append(text)
-    sample = "短带胶缝"
-
-    def _can_draw_cjk(font: Any) -> bool:
-        try:
-            if hasattr(font, "getbbox"):
-                box = font.getbbox(sample)
-                return bool(box) and (box[2] - box[0]) >= len(sample) * max(int(size * 0.35), 4)
-            mask = font.getmask(sample)
-            return bool(getattr(mask, "size", (0, 0))[0])
-        except Exception:
-            return False
+    # 须覆盖分类负类「其它」；仅测「短带胶缝」会误选缺字子集
+    sample = "短带胶缝崩缺开胶其它"
 
     for path in candidates:
         if not Path(path).is_file():
@@ -321,7 +562,7 @@ def _resolve_cjk_font(size: int = 18) -> Any:
                 break
             except Exception:
                 continue
-            if _can_draw_cjk(font):
+            if _can_draw_text(font, sample, size=size):
                 logger.info("Gradio 画字字体: %s index=%s", path, idx)
                 try:
                     font._scanly_cjk = True
@@ -394,14 +635,20 @@ def draw_results(image_bgr: np.ndarray, results: list[dict[str, Any]]) -> np.nda
             flags.append("标" if cjk else "L")
         if item.get("need_discharge"):
             flags.append("排" if cjk else "D")
+        # 中文缺字时改英文名，避免「其它」等落成方框
         title = (cn or name) if cjk else (name or cn)
+        use_font = font
+        if cjk and cn and not _can_draw_text(font, cn) and name:
+            title = name
+            if not _can_draw_text(font, title) and ImageFont is not None:
+                use_font = ImageFont.load_default()
         label = f"{title} {float(item.get('score') or 0):.2f}"
         if flags:
             label = f"{label} [{'+'.join(flags)}]"
         # 按实际文字宽度铺底，避免中文标签被裁切
         try:
-            if hasattr(font, "getbbox"):
-                lb = font.getbbox(label)
+            if hasattr(use_font, "getbbox"):
+                lb = use_font.getbbox(label)
                 text_w = max(lb[2] - lb[0], 40)
                 text_h = max(lb[3] + 2, 18)
             else:
@@ -412,7 +659,7 @@ def draw_results(image_bgr: np.ndarray, results: list[dict[str, Any]]) -> np.nda
             text_h = 18
         ty = max(ty - text_h - 2, 0)
         draw.rectangle([tx, ty, tx + text_w + 6, ty + text_h + 4], fill=color)
-        draw.text((tx + 2, ty + 1), label, fill=(255, 255, 255), font=font)
+        draw.text((tx + 2, ty + 1), label, fill=(255, 255, 255), font=use_font)
     return cv2.cvtColor(np.asarray(pil), cv2.COLOR_RGB2BGR)
 
 
@@ -611,6 +858,204 @@ class RtdetrOnnxSession:
         return out
 
 
+def _ensure_rknpu_drm_env() -> None:
+    """RK3588：NPU 走 DRM；优先 renderD129（fdab0000.npu）。"""
+    import os
+
+    if os.environ.get("RKNPU_DRM_DEVICE", "").strip():
+        return
+    for candidate in ("/dev/dri/renderD129", "/dev/dri/renderD128"):
+        if Path(candidate).exists():
+            os.environ["RKNPU_DRM_DEVICE"] = candidate
+            logger.info("RKNPU_DRM_DEVICE=%s", candidate)
+            return
+
+
+def _rtdetr_postprocess_logits_boxes(
+    pred_logits: np.ndarray,
+    pred_boxes: np.ndarray,
+    *,
+    orig_w: int,
+    orig_h: int,
+    class_names: list[str],
+    conf: float,
+    num_top_queries: int = 300,
+    ox: int = 0,
+    oy: int = 0,
+) -> list[dict[str, Any]]:
+    """CPU：sigmoid → TopK → cxcywh 归一化 → xyxy 像素（相对原图 + tile 偏移）。"""
+    logits = np.asarray(pred_logits)
+    boxes = np.asarray(pred_boxes)
+    if logits.ndim == 3:
+        logits = logits[0]
+    if boxes.ndim == 3:
+        boxes = boxes[0]
+    num_classes = max(1, len(class_names))
+    scores = 1.0 / (1.0 + np.exp(-logits.astype(np.float64)))
+    flat = scores.reshape(-1)
+    k = min(int(num_top_queries), int(flat.size))
+    if k <= 0:
+        return []
+    idx = np.argpartition(-flat, kth=k - 1)[:k]
+    idx = idx[np.argsort(-flat[idx])]
+    labels = (idx % num_classes).astype(np.int64)
+    q_idx = (idx // num_classes).astype(np.int64)
+    sel_scores = flat[idx]
+    sel_boxes = boxes[q_idx]
+    cx, cy, bw, bh = sel_boxes.T
+    x1 = (cx - bw / 2.0) * orig_w
+    y1 = (cy - bh / 2.0) * orig_h
+    x2 = (cx + bw / 2.0) * orig_w
+    y2 = (cy + bh / 2.0) * orig_h
+    out: list[dict[str, Any]] = []
+    for i in range(k):
+        score = float(sel_scores[i])
+        if score < conf:
+            continue
+        gx1 = float(x1[i]) + ox
+        gy1 = float(y1[i]) + oy
+        gx2 = float(x2[i]) + ox
+        gy2 = float(y2[i]) + oy
+        cls_id = int(labels[i])
+        out.append(
+            {
+                "name": class_names[cls_id]
+                if 0 <= cls_id < len(class_names)
+                else str(cls_id),
+                "score": score,
+                "xyxy": [gx1, gy1, gx2, gy2],
+                "obb": xyxy_to_obb(gx1, gy1, gx2, gy2),
+            }
+        )
+    return out
+
+
+class RtdetrRknnSession:
+    """RT-DETRv2 RKNN 友好图：单输入 images → pred_logits / pred_boxes（后处理在 CPU）。
+
+    仅 RK3588 等 NPU 环境需要；GPU/CPU 机继续用 ``RtdetrOnnxSession``。
+    """
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        *,
+        class_names: list[str],
+        imgsz: int = 640,
+        device: str | None = None,
+        num_top_queries: int = 300,
+    ) -> None:
+        import os
+
+        _ensure_rknpu_drm_env()
+        self.model_path = str(Path(model_path).resolve())
+        self.names = {i: str(n) for i, n in enumerate(class_names)}
+        self.class_names = [str(n) for n in class_names]
+        self.imgsz = max(1, int(imgsz or 640))
+        self.num_top_queries = max(1, int(num_top_queries))
+        self.device = str(device or "rknn")
+        self._backend = ""
+        self._rknn = None
+
+        # 板上优先 lite；无则 toolkit2 RKNN
+        try:
+            from rknnlite.api import RKNNLite
+
+            rknn = RKNNLite(verbose=False)
+            ret = rknn.load_rknn(self.model_path)
+            if ret != 0:
+                raise RuntimeError(f"RKNNLite.load_rknn 失败 ret={ret}")
+            ret = rknn.init_runtime()
+            if ret != 0:
+                rknn.release()
+                raise RuntimeError(
+                    f"RKNNLite.init_runtime 失败 ret={ret}；"
+                    "确认 RKNPU_DRM_DEVICE 指向 NPU（常见 /dev/dri/renderD129），"
+                    "且进程有 video/render 权限（或 root）"
+                )
+            self._rknn = rknn
+            self._backend = "rknnlite"
+        except Exception as lite_exc:
+            logger.warning("RKNNLite 不可用，尝试 rknn.api: %s", lite_exc)
+            try:
+                from rknn.api import RKNN
+            except ImportError as exc:
+                raise ImportError(
+                    "加载 .rknn 需要 rknnlite 或 rknn-toolkit2（RK3588 环境）"
+                ) from exc
+            rknn = RKNN(verbose=False)
+            ret = rknn.load_rknn(self.model_path)
+            if ret != 0:
+                raise RuntimeError(f"RKNN.load_rknn 失败 ret={ret}")
+            try:
+                ret = rknn.init_runtime(target="rk3588")
+            except Exception:
+                ret = -1
+            if ret != 0:
+                ret = rknn.init_runtime()
+            if ret != 0:
+                rknn.release()
+                raise RuntimeError(f"RKNN.init_runtime 失败 ret={ret}") from lite_exc
+            self._rknn = rknn
+            self._backend = "rknn"
+
+        # 避免未使用环境变量告警（device 仅作日志）
+        _ = os.environ.get("RKNPU_DRM_DEVICE", "")
+        logger.info(
+            "加载 RT-DETRv2 RKNN: path=%s backend=%s imgsz=%s names=%s drm=%s",
+            self.model_path,
+            self._backend,
+            self.imgsz,
+            self.names,
+            os.environ.get("RKNPU_DRM_DEVICE", ""),
+        )
+
+    def _preprocess_nhwc_uint8(self, image_bgr: np.ndarray) -> np.ndarray:
+        work = image_bgr
+        if work.ndim == 2:
+            work = cv2.cvtColor(work, cv2.COLOR_GRAY2BGR)
+        elif work.ndim == 3 and work.shape[2] == 1:
+            work = cv2.cvtColor(work[:, :, 0], cv2.COLOR_GRAY2BGR)
+        rgb = cv2.cvtColor(work, cv2.COLOR_BGR2RGB)
+        side = max(1, int(self.imgsz))
+        if rgb.shape[0] != side or rgb.shape[1] != side:
+            rgb = cv2.resize(rgb, (side, side), interpolation=cv2.INTER_LINEAR)
+        return np.expand_dims(np.ascontiguousarray(rgb), 0)
+
+    def predict_tile(
+        self, tile_bgr: np.ndarray, *, conf: float, ox: int, oy: int
+    ) -> list[dict[str, Any]]:
+        if self._rknn is None:
+            raise RuntimeError("RKNN 会话未初始化")
+        h, w = tile_bgr.shape[:2]
+        blob = self._preprocess_nhwc_uint8(tile_bgr)
+        outputs = self._rknn.inference(inputs=[blob])
+        if not outputs or len(outputs) < 2:
+            raise RuntimeError(
+                f"RKNN 推理输出异常: type={type(outputs)} "
+                f"len={len(outputs) if outputs else 0}"
+            )
+        return _rtdetr_postprocess_logits_boxes(
+            outputs[0],
+            outputs[1],
+            orig_w=w,
+            orig_h=h,
+            class_names=self.class_names,
+            conf=float(conf),
+            num_top_queries=self.num_top_queries,
+            ox=ox,
+            oy=oy,
+        )
+
+    def release(self) -> None:
+        if self._rknn is not None:
+            try:
+                self._rknn.release()
+            except Exception:
+                pass
+            self._rknn = None
+
+
 def _looks_like_coco_names(names: list[str]) -> bool:
     return len(names) >= 80 and "person" in names[:5]
 
@@ -744,6 +1189,12 @@ class DefectPredictAll:
         self.overlap_size = int(cfg.get("overlap_size") or 120)
         self.conf = float(cfg.get("conf") or 0.25)
         self.iou = float(cfg.get("iou") or 0.45)
+        post = cfg.get("post_process") or {}
+        if not isinstance(post, dict):
+            post = {}
+        self.post_process = post
+        ior_raw = post.get("ior_same")
+        self.ior_same = float(ior_raw) if ior_raw is not None else None
         self.default_mm_per_px = float(cfg.get("mm_per_px") or 0.03)
         self.imgsz = int(cfg.get("imgsz") or 0)
         self.class_names = _parse_class_names(cfg.get("class_names"))
@@ -784,6 +1235,17 @@ class DefectPredictAll:
                     self.default_infer_type = "detect"
             except Exception as exc:
                 logger.warning("探测 ONNX 类型失败，仍按配置处理: %s", exc)
+        if (
+            self.default_infer_type == "obb"
+            and not obb_path
+            and detect_path
+            and str(detect_path).lower().endswith(".rknn")
+        ):
+            logger.warning(
+                "RT-DETRv2 RKNN 仅支持 detect，已将默认 infer_type 从 obb 改为 detect: %s",
+                detect_path,
+            )
+            self.default_infer_type = "detect"
         if self.default_infer_type == "obb" and not obb_path and detect_path:
             obb_path = detect_path
             detect_path = ""
@@ -796,6 +1258,31 @@ class DefectPredictAll:
             self._load_model(detect_path, "detect")
         if obb_path:
             self._load_model(obb_path, "obb")
+        # predict 级 NG 总开关；缺省 true。false 时强制 channels.ng=false
+        self.ng_enable = True if cfg.get("ng_enable") is None else bool(cfg.get("ng_enable"))
+        self.cls_enable = bool(cfg.get("cls_enable"))
+        self.cls_backend = str(cfg.get("cls_backend") or "vlm").strip().lower()
+        self.cls_model_path = resolve_model_path(cfg.get("cls_model_path") or "")
+        self.cls_vlm_base = str(cfg.get("cls_vlm_base") or "").strip()
+        self.cls_imgsz = int(cfg.get("cls_imgsz") or 224)
+        self.cls_conf = float(cfg.get("cls_conf") or 0.0)
+        self.cls_pad_ratio = float(cfg.get("cls_pad_ratio") or 0.05)
+        self.cls_batch_size = max(1, int(cfg.get("cls_batch_size") or 4))
+        drop_raw = cfg.get("cls_drop_names")
+        if drop_raw is None:
+            self.cls_drop_names = {"other"}
+        elif isinstance(drop_raw, str):
+            self.cls_drop_names = {drop_raw.strip()} if drop_raw.strip() else set()
+        else:
+            self.cls_drop_names = {str(x).strip() for x in drop_raw if str(x).strip()}
+        cls_names_raw = cfg.get("cls_class_names")
+        if isinstance(cls_names_raw, (list, tuple)):
+            self.cls_class_names = [str(x).strip() for x in cls_names_raw if str(x).strip()]
+        else:
+            self.cls_class_names = []
+        self._cls_model: Any = None
+        if self.cls_enable:
+            self._load_cls_model()
 
     def _load_model(self, model_path: str, infer_type: str) -> None:
         p = Path(model_path)
@@ -824,6 +1311,33 @@ class DefectPredictAll:
                 )
             except Exception as exc:
                 logger.warning("加载检测 mark .pth 失败: %s", exc)
+                return
+            self._models[infer_type] = session
+            self._names[infer_type] = dict(session.names)
+            if session.names:
+                self.class_names = [session.names[i] for i in sorted(session.names)]
+            return
+        if suffix == ".rknn":
+            if infer_type == "obb":
+                logger.warning(
+                    "RT-DETRv2 RKNN 不能作为 OBB 权重，改注册为 detect: %s", p
+                )
+                infer_type = "detect"
+                if not self.model_path:
+                    self.model_path = str(p)
+                if self.obb_model_path == str(p):
+                    self.obb_model_path = ""
+                if self.default_infer_type == "obb":
+                    self.default_infer_type = "detect"
+            try:
+                session = RtdetrRknnSession(
+                    p,
+                    class_names=self.class_names,
+                    imgsz=self.imgsz if int(self.imgsz or 0) > 0 else 640,
+                    device=None if self.device is None else str(self.device),
+                )
+            except Exception as exc:
+                logger.warning("加载 RT-DETRv2 RKNN 失败: %s", exc)
                 return
             self._models[infer_type] = session
             self._names[infer_type] = dict(session.names)
@@ -882,6 +1396,35 @@ class DefectPredictAll:
         self._models[infer_type] = model
         self._names[infer_type] = name_map
 
+    def _load_cls_model(self) -> None:
+        if not self.cls_model_path:
+            logger.warning("cls_enable=true 但未配置 cls_model_path，分类降级关闭")
+            return
+        if self.cls_backend not in {"vlm", "qwen-vlm", "qwen_vlm", "qwen3_vl"}:
+            logger.warning("不支持的 cls_backend=%s，分类降级关闭", self.cls_backend)
+            return
+        try:
+            from model_cls_qwen_vlm import ModelClsQwenVlm
+        except Exception as exc:
+            logger.warning("无法导入 VLM 分类模块: %s", exc)
+            return
+        try:
+            self._cls_model = ModelClsQwenVlm(
+                self.cls_model_path,
+                device=None if self.device is None else str(self.device),
+                vlm_base=self.cls_vlm_base or None,
+                image_size=self.cls_imgsz,
+                class_map=self.cls_class_names or None,
+                batch_size=self.cls_batch_size,
+            )
+        except Exception as exc:
+            logger.warning(
+                "加载分类模型失败，降级为仅检测: path=%s err=%s",
+                self.cls_model_path,
+                exc,
+            )
+            self._cls_model = None
+
     def is_ready(self, infer_type: str | None = None) -> bool:
         kind = infer_type or self.default_infer_type
         return self._models.get(kind) is not None
@@ -890,9 +1433,12 @@ class DefectPredictAll:
         default_type = self.default_infer_type
         detect_loaded = self._models.get("detect") is not None
         obb_loaded = self._models.get("obb") is not None
+        cls_loaded = self._cls_model is not None
         ready = self.is_ready(default_type)
         if ready:
             msg = "ok"
+            if self.cls_enable and not cls_loaded:
+                msg = "ok（分类未加载，仅检测）"
         elif default_type == "obb":
             msg = "OBB模型未加载" if not self.obb_model_path else f"模型文件不存在: {self.obb_model_path}"
             if not self.obb_model_path and not self.model_path:
@@ -907,11 +1453,58 @@ class DefectPredictAll:
             "infer_type": default_type,
             "detect_loaded": detect_loaded,
             "obb_loaded": obb_loaded,
+            "cls_enable": bool(self.cls_enable),
+            "cls_loaded": cls_loaded,
+            "cls_backend": self.cls_backend if self.cls_enable else "",
+            "cls_model_path": self.cls_model_path,
             "model_path": self.model_path,
             "obb_model_path": self.obb_model_path,
             "scheme_name": str(self.base_scheme.get("scheme_name") or ""),
             "msg": msg,
         }
+
+    def _classify_detections(
+        self, image_bgr: np.ndarray, dets: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        if self._cls_model is None or not dets:
+            return dets
+        crops: list[np.ndarray] = []
+        valid_idx: list[int] = []
+        for i, det in enumerate(dets):
+            crop = crop_xyxy_bgr(
+                image_bgr, det["xyxy"], pad_ratio=self.cls_pad_ratio
+            )
+            if crop is None:
+                continue
+            crops.append(crop)
+            valid_idx.append(i)
+        if not crops:
+            return []
+        with self._infer_lock:
+            preds = self._cls_model.predict_batch(
+                crops, max_batch=self.cls_batch_size
+            )
+        out: list[dict[str, Any]] = []
+        pred_by_i = {valid_idx[j]: preds[j] for j in range(len(valid_idx))}
+        for i, det in enumerate(dets):
+            pred = pred_by_i.get(i)
+            if pred is None:
+                continue
+            name = str(pred.get("class_name") or "")
+            score = float(pred.get("conf") or 0.0)
+            if not name:
+                continue
+            if name in self.cls_drop_names:
+                continue
+            if score < self.cls_conf:
+                continue
+            item = dict(det)
+            item["det_name"] = str(det.get("name") or "")
+            item["det_score"] = float(det.get("score") or 0.0)
+            item["name"] = name
+            item["score"] = score
+            out.append(item)
+        return out
 
     def _detect_bgr(
         self, image_bgr: np.ndarray, *, infer_type: str
@@ -927,7 +1520,9 @@ class DefectPredictAll:
         with self._infer_lock:
             for x1, y1, x2, y2 in iter_tiles(h, w, self.clip_size, self.overlap_size):
                 tile = np.ascontiguousarray(image_bgr[y1:y2, x1:x2])
-                if isinstance(model, (RtdetrOnnxSession, RfdetrPthSession)):
+                if isinstance(
+                    model, (RtdetrOnnxSession, RtdetrRknnSession, RfdetrPthSession)
+                ):
                     raw.extend(
                         model.predict_tile(
                             tile, conf=self.conf, ox=x1, oy=y1
@@ -948,7 +1543,7 @@ class DefectPredictAll:
                     raw.extend(_parse_obb_pred(preds[0], names, x1, y1))
                 else:
                     raw.extend(_parse_detect_pred(preds[0], names, x1, y1))
-        return nms_boxes(raw, self.iou)
+        return nms_boxes(raw, self.iou, ior_same=self.ior_same)
 
     def predict_bgr(
         self,
@@ -964,6 +1559,10 @@ class DefectPredictAll:
     ) -> dict[str, Any]:
         kind = normalize_infer_type(infer_type, default=self.default_infer_type)
         scheme = merge_scheme(self.snapshot_scheme(), scheme_overlay)
+        if not self.ng_enable:
+            channels = dict(scheme.get("channels") or {})
+            channels["ng"] = False
+            scheme = {**scheme, "channels": channels}
         scale = float(
             mm_per_px
             if mm_per_px is not None
@@ -972,6 +1571,10 @@ class DefectPredictAll:
             else self.default_mm_per_px
         )
         dets = self._detect_bgr(image_bgr, infer_type=kind)
+        if self._cls_model is not None:
+            dets = self._classify_detections(image_bgr, dets)
+        # 跨类抑制须吃最终类名：放在同类 NMS / 可选二级分类之后、scheme 判定之前
+        dets = apply_post_process_boxes(dets, self.post_process)
         results: list[dict[str, Any]] = []
         for det in dets:
             x1, y1, x2, y2 = det["xyxy"]
@@ -979,6 +1582,9 @@ class DefectPredictAll:
             if not isinstance(obb, dict):
                 obb = xyxy_to_obb(x1, y1, x2, y2)
             extra: dict[str, Any] = {"infer_type": kind, "obb": obb}
+            if "det_name" in det:
+                extra["det_name"] = str(det.get("det_name") or "")
+                extra["det_score"] = round(float(det.get("det_score") or 0.0), 4)
             judged = judge_box(
                 name=str(det["name"]),
                 score=float(det["score"]),

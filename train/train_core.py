@@ -25,6 +25,7 @@ from train_detect_cfg.load_cfg import (  # noqa: E402
     resolve_val_classes,
     split_each_dir_enabled,
     split_ratios,
+    use_existing_splits_enabled,
 )
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,25 @@ _CORE_YML_BY_BACKBONE = {
     "r34": "core_r34vd_scanly.yml",
     "r50": "core_r50vd_scanly.yml",
 }
+
+
+def _resolve_dataloader_workers(workers: int) -> int:
+    """Windows / pyfernet 临时目录下强制 workers=0，避免子进程找不到主脚本。"""
+    if workers <= 0:
+        return 0
+    main_file = (getattr(sys.modules.get("__main__"), "__file__", None) or "").replace(
+        "\\", "/"
+    ).lower()
+    under_pyfernet = "pyfernet" in main_file
+    if sys.platform == "win32" or under_pyfernet:
+        where = "Windows" if sys.platform == "win32" else "pyfernet 临时目录"
+        logger.warning(
+            "%s 强制 DataLoader workers=0（配置为 %d）。避免 multiprocessing 子进程找不到主脚本。",
+            where,
+            workers,
+        )
+        return 0
+    return workers
 _BACKBONE_TOKEN = re.compile(r"(?<![A-Za-z0-9])(r18|r34|r50)(?![0-9])")
 
 
@@ -656,6 +676,7 @@ def main(
     backbone_lr: float,
     weight_decay: float,
     split_each_dir: bool = True,
+    use_existing_splits: bool = False,
     voc_paths: list[Path] | None = None,
     val_classes: list[str] | None = None,
     save_vis: bool = True,
@@ -683,6 +704,7 @@ def main(
             label_format="detect",
             voc_paths=voc_paths,
             split_each_dir=split_each_dir,
+            use_existing_splits=use_existing_splits,
         )
         logger.info("数据集统计:\n%s", json.dumps(stats, ensure_ascii=False, indent=2))
         if prepare_only:
@@ -800,6 +822,7 @@ def main_from_config(
         test_ratio=test_ratio,
         seed=seed,
         split_each_dir=split_each_dir_enabled(cfg),
+        use_existing_splits=use_existing_splits_enabled(cfg),
         voc_paths=voc_paths,
         keep_empty_labels=bool(cfg.get("keep_empty_labels", False)),
         copy_images=bool(cfg.get("copy_images", True)),
@@ -813,7 +836,7 @@ def main_from_config(
         epochs=int(train_cfg.get("epochs", 100)),
         batch=int(train_cfg.get("batch", 4)),
         patience=int(train_cfg.get("patience", 15)),
-        workers=int(train_cfg.get("workers", 8)),
+        workers=_resolve_dataloader_workers(int(train_cfg.get("workers", 8))),
         device=str(cfg.get("device") or ""),
         single_cls=bool(cfg.get("single_cls", False)),
         close_mosaic=int(cfg.get("close_mosaic", 10)),

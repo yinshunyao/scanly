@@ -1,0 +1,16 @@
+[Unit]
+Description=Scanly defects predict (via supervisord)
+After=network.target
+Documentation=file:///root/autodl-tmp/scanly/defects/readme.md
+
+[Service]
+Type=forking
+ExecStart=/root/miniconda3/bin/supervisord -c /root/autodl-tmp/scanly/defects/predict/supervisor/supervisord.conf
+ExecStop=/root/miniconda3/bin/supervisorctl -c /root/autodl-tmp/scanly/defects/predict/supervisor/supervisord.conf shutdown
+ExecReload=/root/miniconda3/bin/supervisorctl -c /root/autodl-tmp/scanly/defects/predict/supervisor/supervisord.conf reread
+PIDFile=/root/autodl-tmp/scanly/defects/predict/supervisor/supervisord.pid
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

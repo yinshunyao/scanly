@@ -2,6 +2,13 @@
 
 产线 HTTP 服务：解密 ONNX、按 NVIDIA GPU 的 uuid/name/serial 三项全绑定校验 License、返回与 Python 版相同的预测 JSON。 **没有 Gradio。**
 
+支持两类引擎（meta.`kind` / ONNX 输入名自动探测）：
+
+| kind | 来源 | 输入 / 输出 | 默认配置 |
+|:---|:---|:---|:---|
+| `rtdetr` | RT-DETRv2（如 **v3.3.16**） | `images`+`orig_target_sizes` → `labels`/`boxes`/`scores` | `config/predict.json`（`infer_type=detect`，`conf=0.53`） |
+| `yolo` | Ultralytics detect/obb | 单输入单输出 | `config/predict.v1.3-obb.json` |
+
 接口字段见 [`scanly/doc/02-dr/缺陷推理/01.HTTP接口文档.md`](../../doc/02-dr/缺陷推理/01.HTTP接口文档.md)。运行参数见 [`scanly/doc/99-ops/run_go.md`](../../doc/99-ops/run_go.md)。
 
 默认端口 **37871**（Python 版为 37870）。
@@ -19,6 +26,8 @@
 
 ## 2. 导出并加密模型
 
+### YOLO（Ultralytics `.pt`）
+
 在 `scanly/train/convert_2_onnx.py` 修改变量后运行（与 `train.py` 相同，不强制命令行）：
 
 - `MODEL_PATH`：训练得到的 `.pt`
@@ -27,7 +36,14 @@
 
 产出：`{id}.onnx.enc`、`{id}.meta.json`、`{id}.key.json`。把前两个拷到 `models/`，`.key.json` 留在厂商侧。
 
-依赖：`pip install -r scanly/train/requirements.txt`（含 `cryptography`）。
+### RT-DETRv2（已有 `.onnx`，如 v3.3.16）
+
+1. 明文 ONNX：训练机 `export_core` / `best.onnx`（或外盘归档 `3.3.16.onnx`）。
+2. 改 `tools/encrypt_onnx.py` 底部变量后运行：`KIND=rtdetr`、`TASK=detect`、`IMGSZ=1024`、三类 `NAMES`。
+3. 产出放入 `models/v3.3.16/`：`3.3.16.onnx.enc`、`3.3.16.meta.json`、`3.3.16.key.json`（密钥仅厂商）。
+4. 用该 `.key.json` 重新签发 `license.json`（`tools/gen_license.py`）。
+
+依赖：`pip install -r scanly/train/requirements.txt` 与 `tools/requirements.txt`（含 `cryptography`）。
 
 ## 3. 签发 License
 
@@ -79,7 +95,7 @@ bash tools/build_dual.sh
 
 或设置 `SCANLY_PREDICT_GO_ROOT` 指向本目录后再运行二进制。启动日志含 `flavor=ort-new|ort118`。
 
-`config/predict.json` 中 `obb_model_enc_path`、`obb_meta_path`、`license_path`、`scheme_path`（默认同 Python 的 `../predict/config/scheme.json`）。
+`config/predict.json`（默认 **v3.3.16 RT-DETR**）：`model_enc_path`、`detect_meta_path`、`infer_type=detect`、`conf=0.53`。旧 OBB 用 `config/predict.v1.3-obb.json` 覆盖或改路径。`license_path`、`scheme_path`（默认同 Python 的 `../predict/config/scheme.json`）。
 
 ## 6. HTTP（无页面）
 
@@ -91,6 +107,7 @@ bash tools/build_dual.sh
 | GET | `/v1/labels` | 类别对照 |
 | GET/PUT/POST | `/v1/scheme` | 方案查询/配置 |
 | POST | `/v1/predict`、`/scanly_predict` | 按相机本机路径推理 |
+| POST | `/v1/chat/completions`、`/chat/completions` | OpenAI Chat Completions 兼容（图 → 临时文件 → 同管线） |
 
 试调：改 `tools/client_example.py` 变量后运行；本机路径图例见 `scanly/defects/test/test_predict_path_api.py`（`POST /v1/predict`，不上传）。
 

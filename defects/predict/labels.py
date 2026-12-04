@@ -28,6 +28,8 @@ CATALOG: list[dict[str, Any]] = [
     {"name": "Hole", "cn_name": "钻孔", "is_defect": False, "in_train_set": True},
     {"name": "Zigzag", "cn_name": "锯齿", "is_defect": False, "in_train_set": True},
     {"name": "Label", "cn_name": "标签", "is_defect": False, "in_train_set": True},
+    # 分类模型负类：检出后重标为 other 时默认丢弃，不进入对外结果
+    {"name": "other", "cn_name": "其它", "is_defect": False, "in_train_set": False},
 ]
 
 CATALOG_BY_NAME: dict[str, dict[str, Any]] = {str(x["name"]): x for x in CATALOG}

@@ -16,6 +16,7 @@ import (
 type Meta struct {
 	ModelID   string            `json:"model_id"`
 	Task      string            `json:"task"`
+	Kind      string            `json:"kind"` // yolo | rtdetr；空则按 ONNX 输入名探测
 	Imgsz     int               `json:"imgsz"`
 	Names     map[string]string `json:"names"`
 	Precision string            `json:"precision"`
@@ -39,17 +40,18 @@ type Det struct {
 }
 
 type Engine struct {
-	mu         sync.Mutex
-	session    *ort.DynamicAdvancedSession
-	inputName  string
-	outputName string
-	inputFP16  bool
-	outputFP16 bool
-	imgsz      int
-	task       string
-	names      map[int]string
-	conf       float64
-	iou        float64
+	mu          sync.Mutex
+	session     *ort.DynamicAdvancedSession
+	kind        string
+	inputNames  []string
+	outputNames []string
+	inputFP16   bool
+	outputFP16  bool
+	imgsz       int
+	task        string
+	names       map[int]string
+	conf        float64
+	iou         float64
 }
 
 func LoadMeta(path string) (Meta, error) {
@@ -125,17 +127,50 @@ func NewEngine(onnx []byte, meta Meta, device string, conf, iou float64, trtCach
 	if len(inputs) == 0 || len(outputs) == 0 {
 		return nil, fmt.Errorf("ONNX 无输入或输出")
 	}
-	inName := inputs[0].Name
-	outName := outputs[0].Name
-	inputFP16 := inputs[0].DataType == ort.TensorElementDataTypeFloat16
-	outputFP16 := outputs[0].DataType == ort.TensorElementDataTypeFloat16
-	if inputs[0].DataType != ort.TensorElementDataTypeFloat && !inputFP16 {
-		return nil, fmt.Errorf("不支持的 ONNX 输入类型: %s", inputs[0].DataType)
+	kind := normalizeKind(meta.Kind)
+	if kind == "" {
+		kind = probeONNXKind(inputs, outputs)
 	}
-	if outputs[0].DataType != ort.TensorElementDataTypeFloat && !outputFP16 {
-		return nil, fmt.Errorf("不支持的 ONNX 输出类型: %s", outputs[0].DataType)
+	var inNames, outNames []string
+	var inputFP16, outputFP16 bool
+	switch kind {
+	case kindRTDETR:
+		inNames = pickIONames(inputs, []string{"images", "orig_target_sizes"})
+		outNames = pickIONames(outputs, []string{"labels", "boxes", "scores"})
+		if len(inNames) != 2 || len(outNames) != 3 {
+			return nil, fmt.Errorf("RT-DETRv2 ONNX 需要 images+orig_target_sizes → labels/boxes/scores，实际 in=%v out=%v",
+				namesOf(inputs), namesOf(outputs))
+		}
+		imgInfo := findIO(inputs, inNames[0])
+		if imgInfo == nil {
+			return nil, fmt.Errorf("找不到 images 输入")
+		}
+		inputFP16 = imgInfo.DataType == ort.TensorElementDataTypeFloat16
+		if imgInfo.DataType != ort.TensorElementDataTypeFloat && !inputFP16 {
+			return nil, fmt.Errorf("不支持的 RT-DETR images 类型: %s", imgInfo.DataType)
+		}
+		boxInfo := findIO(outputs, outNames[1])
+		scoreInfo := findIO(outputs, outNames[2])
+		if boxInfo != nil {
+			outputFP16 = boxInfo.DataType == ort.TensorElementDataTypeFloat16
+		}
+		if scoreInfo != nil && scoreInfo.DataType == ort.TensorElementDataTypeFloat16 {
+			outputFP16 = true
+		}
+	default:
+		kind = kindYOLO
+		inNames = []string{inputs[0].Name}
+		outNames = []string{outputs[0].Name}
+		inputFP16 = inputs[0].DataType == ort.TensorElementDataTypeFloat16
+		outputFP16 = outputs[0].DataType == ort.TensorElementDataTypeFloat16
+		if inputs[0].DataType != ort.TensorElementDataTypeFloat && !inputFP16 {
+			return nil, fmt.Errorf("不支持的 ONNX 输入类型: %s", inputs[0].DataType)
+		}
+		if outputs[0].DataType != ort.TensorElementDataTypeFloat && !outputFP16 {
+			return nil, fmt.Errorf("不支持的 ONNX 输出类型: %s", outputs[0].DataType)
+		}
 	}
-	session, err := ort.NewDynamicAdvancedSessionWithONNXData(onnx, []string{inName}, []string{outName}, opts)
+	session, err := ort.NewDynamicAdvancedSessionWithONNXData(onnx, inNames, outNames, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -148,11 +183,19 @@ func NewEngine(onnx []byte, meta Meta, device string, conf, iou float64, trtCach
 	}
 	imgsz := meta.Imgsz
 	if imgsz <= 0 {
-		imgsz = 640
+		if kind == kindRTDETR {
+			imgsz = 1024
+		} else {
+			imgsz = 640
+		}
 	}
 	task := strings.ToLower(strings.TrimSpace(meta.Task))
 	if task == "" {
-		task = "obb"
+		if kind == kindRTDETR {
+			task = "detect"
+		} else {
+			task = "obb"
+		}
 	}
 	if conf <= 0 {
 		conf = 0.25
@@ -161,21 +204,40 @@ func NewEngine(onnx []byte, meta Meta, device string, conf, iou float64, trtCach
 		iou = 0.45
 	}
 	if inputFP16 || outputFP16 {
-		fmt.Printf("ONNX 精度: input=%s output=%s (meta precision=%s)\n",
-			inputs[0].DataType, outputs[0].DataType, strings.TrimSpace(meta.Precision))
+		fmt.Printf("ONNX 精度: kind=%s input0=%s (meta precision=%s)\n",
+			kind, inputs[0].DataType, strings.TrimSpace(meta.Precision))
 	}
+	fmt.Printf("ONNX 引擎 kind=%s task=%s imgsz=%d in=%v out=%v\n", kind, task, imgsz, inNames, outNames)
 	return &Engine{
-		session:    session,
-		inputName:  inName,
-		outputName: outName,
-		inputFP16:  inputFP16,
-		outputFP16: outputFP16,
-		imgsz:      imgsz,
-		task:       task,
-		names:      names,
-		conf:       conf,
-		iou:        iou,
+		session:     session,
+		kind:        kind,
+		inputNames:  inNames,
+		outputNames: outNames,
+		inputFP16:   inputFP16,
+		outputFP16:  outputFP16,
+		imgsz:       imgsz,
+		task:        task,
+		names:       names,
+		conf:        conf,
+		iou:         iou,
 	}, nil
+}
+
+func namesOf(infos []ort.InputOutputInfo) []string {
+	out := make([]string, 0, len(infos))
+	for _, x := range infos {
+		out = append(out, x.Name)
+	}
+	return out
+}
+
+func findIO(infos []ort.InputOutputInfo, name string) *ort.InputOutputInfo {
+	for i := range infos {
+		if strings.TrimSpace(infos[i].Name) == name {
+			return &infos[i]
+		}
+	}
+	return nil
 }
 
 func appendCUDA(opts *ort.SessionOptions, device string) error {
@@ -262,6 +324,13 @@ func (e *Engine) Predict(img image.Image, ox, oy int) ([]Det, error) {
 	if e == nil || e.session == nil {
 		return nil, fmt.Errorf("模型未加载")
 	}
+	if e.kind == kindRTDETR {
+		return e.predictRTDETR(img, ox, oy)
+	}
+	return e.predictYOLO(img, ox, oy)
+}
+
+func (e *Engine) predictYOLO(img image.Image, ox, oy int) ([]Det, error) {
 	data, meta := letterboxCHW(img, e.imgsz)
 	shape := ort.NewShape(1, 3, int64(e.imgsz), int64(e.imgsz))
 	var in ort.Value
@@ -293,6 +362,68 @@ func (e *Engine) Predict(img image.Image, ox, oy int) ([]Det, error) {
 	}
 	dets := decodeYOLO(outData, outShape, e.task, e.names, e.conf, meta, ox, oy)
 	return NMS(dets, e.iou), nil
+}
+
+func (e *Engine) predictRTDETR(img image.Image, ox, oy int) ([]Det, error) {
+	data, origW, origH := resizeCHW(img, e.imgsz)
+	imgShape := ort.NewShape(1, 3, int64(e.imgsz), int64(e.imgsz))
+	var inImg ort.Value
+	var err error
+	if e.inputFP16 {
+		inImg, err = ort.NewCustomDataTensor(imgShape, float32SliceToFloat16Bytes(data), ort.TensorElementDataTypeFloat16)
+	} else {
+		inImg, err = ort.NewTensor[float32](imgShape, data)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer inImg.Destroy()
+
+	// 与 Python 一致：orig_target_sizes = [[w, h]]，框落在该像素系
+	sizeData := []int64{int64(origW), int64(origH)}
+	inSize, err := ort.NewTensor[int64](ort.NewShape(1, 2), sizeData)
+	if err != nil {
+		return nil, err
+	}
+	defer inSize.Destroy()
+
+	outputs := []ort.Value{nil, nil, nil}
+	e.mu.Lock()
+	err = e.session.Run([]ort.Value{inImg, inSize}, outputs)
+	e.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	for i := range outputs {
+		if outputs[i] != nil {
+			defer outputs[i].Destroy()
+		}
+	}
+	if outputs[0] == nil || outputs[1] == nil || outputs[2] == nil {
+		return nil, fmt.Errorf("RT-DETR ONNX 输出不完整")
+	}
+
+	labels, labelShape, err := readOutputInt64(outputs[0])
+	if err != nil {
+		return nil, err
+	}
+	boxes, boxShape, err := readOutputFloat32(outputs[1], e.outputFP16)
+	if err != nil {
+		return nil, err
+	}
+	scores, scoreShape, err := readOutputFloat32(outputs[2], e.outputFP16)
+	if err != nil {
+		return nil, err
+	}
+	dets := decodeRTDETR(labels, boxes, scores, labelShape, boxShape, scoreShape, e.names, e.conf, ox, oy)
+	return NMS(dets, e.iou), nil
+}
+
+func (e *Engine) Kind() string {
+	if e == nil || e.kind == "" {
+		return kindYOLO
+	}
+	return e.kind
 }
 
 func readOutputFloat32(v ort.Value, expectFP16 bool) ([]float32, ort.Shape, error) {

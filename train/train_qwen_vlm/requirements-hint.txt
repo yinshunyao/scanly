@@ -1,0 +1,3 @@
+# 备忘：勿整表 pip install。4090 已满足时不要重装 torch。
+transformers==5.20.2
+peft==0.21.2

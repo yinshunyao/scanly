@@ -227,3 +227,9 @@ def split_each_dir_enabled(cfg: dict[str, Any]) -> bool:
     if "split_each_dir" not in split:
         return True
     return bool(split.get("split_each_dir"))
+
+
+def use_existing_splits_enabled(cfg: dict[str, Any]) -> bool:
+    """是否沿用 VOC 根下已有的 train/val/test 子目录，不再按比例随机划分。"""
+    split = dict(cfg.get("voc_split") or {})
+    return bool(split.get("use_existing_splits", False))

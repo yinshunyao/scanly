@@ -68,3 +68,24 @@ doc/测试结果/**/*.jpg
 doc/测试结果/**/*.jpeg
 doc/测试结果/**/*.png
 doc/测试结果/**/*.log
+
+# —— macOS 资源叉 / 元数据垃圾（勿入库）——
+._*
+**/._*
+.DS_Store
+**/.DS_Store
+
+# —— 大数据集与本地数据（体积大，勿入库）——
+samples/
+**/samples/
+
+# —— 根目录训练产物（权重/评测大产物，勿入库）——
+训练结果/
+
+# —— 试跑/临时目录（按 rules-run-temp 不入库）——
+script/runt_temp/
+**/runt_temp/
+
+# —— 测试/推理输出产物（体积大，勿入库）——
+**/test/output/
+defects/output/

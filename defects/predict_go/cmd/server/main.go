@@ -134,6 +134,7 @@ func loadEncrypted(encPath, metaPath, task string, key []byte, cfg config.Predic
 	if strings.TrimSpace(meta.Task) == "" {
 		meta.Task = task
 	}
+	// kind 以 meta 为准（rtdetr / yolo）；空则 NewEngine 按 ONNX 输入名探测
 	return infer.NewEngine(plain, meta, cfg.Device, cfg.Conf, cfg.Iou, cfg.TrtEngineCachePath, cfg.TrtFP16())
 }
 

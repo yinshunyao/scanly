@@ -3,6 +3,10 @@ config/license.json
 models/*.onnx
 models/*.onnx.enc
 models/*.key.json
+models/**/*.onnx
+models/**/*.onnx.enc
+models/**/*.key.json
+!models/**/*.meta.json
 models/trt_cache/
 # Linux / macOS ORT 二进制（保留目录占位）
 third_party/onnxruntime/*

@@ -15,6 +15,42 @@ def load_export_state(checkpoint: Dict[str, Any]) -> Dict[str, Any]:
     return checkpoint
 
 
+def _load_model_for_export(cfg, checkpoint: Optional[Union[str, Path]]):
+    import torch
+
+    from src.misc.dist_utils import de_parallel
+
+    model = de_parallel(cfg.model).cpu()
+    if checkpoint:
+        payload = torch.load(str(checkpoint), map_location="cpu")
+        state = load_export_state(payload)
+        # imgsz 与训练不同时 decoder.anchors / valid_mask 形状会变；
+        # 与 solver tuning 加载一致：按当前 eval_spatial_size 已生成的 buffer 保留。
+        model_sd = model.state_dict()
+        filtered = {}
+        skipped = []
+        for key, value in state.items():
+            if key not in model_sd:
+                skipped.append(key)
+                continue
+            if tuple(value.shape) != tuple(model_sd[key].shape):
+                skipped.append(key)
+                continue
+            filtered[key] = value
+        missing, unexpected = model.load_state_dict(filtered, strict=False)
+        if skipped:
+            print(
+                "export load: skipped shape/key mismatch "
+                f"(anchors/class_head/imgsz): {skipped[:12]}"
+                + (" ..." if len(skipped) > 12 else "")
+            )
+        if missing:
+            print(f"export load: missing keys sample: {list(missing)[:8]}")
+        if unexpected:
+            print(f"export load: unexpected keys sample: {list(unexpected)[:8]}")
+    return model.deploy()
+
+
 def export_to_onnx(
     cfg,
     output_file: Union[str, Path],
@@ -34,8 +70,6 @@ def export_to_onnx(
     import torch
     import torch.nn as nn
 
-    from src.misc.dist_utils import de_parallel
-
     class _DeployModel(nn.Module):
         def __init__(self, model: nn.Module, postprocessor: nn.Module) -> None:
             super().__init__()
@@ -50,11 +84,7 @@ def export_to_onnx(
     out_path = Path(output_file)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    model = de_parallel(cfg.model).cpu()
-    if checkpoint:
-        payload = torch.load(str(checkpoint), map_location="cpu")
-        model.load_state_dict(load_export_state(payload))
-    model = model.deploy()
+    model = _load_model_for_export(cfg, checkpoint)
 
     post = cfg.postprocessor
     if hasattr(post, "cpu"):
@@ -106,3 +136,94 @@ def export_to_onnx(
         print(f"Simplify onnx model {ok}...")
 
     return out_path
+
+
+def export_to_onnx_rknn(
+    cfg,
+    output_file: Union[str, Path],
+    input_size: int,
+    *,
+    checkpoint: Optional[Union[str, Path]] = None,
+    check: bool = True,
+    simplify: bool = False,
+    opset_version: int = 16,
+) -> Path:
+    """导出 RKNN 友好 ONNX：单输入 ``images``，输出 logits/boxes，无图内 TopK。
+
+    后处理（sigmoid / TopK / 框缩放到原图）放在 CPU，见
+    ``scanly/train/tools/convert_rtdetr_rknn.py``。
+
+    导出时启用 ``RTDETR_RKNN_BILINEAR_SAMPLE=1``，用 Gather 双线性替代
+    ``GridSample``（toolkit2 2.3.2 板上 runtime 不支持该算子）。
+    """
+    import os
+
+    import torch
+    import torch.nn as nn
+
+    class _RknnModel(nn.Module):
+        def __init__(self, model: nn.Module) -> None:
+            super().__init__()
+            self.model = model
+
+        def forward(self, images):
+            outputs = self.model(images)
+            return outputs["pred_logits"], outputs["pred_boxes"]
+
+    out_path = Path(output_file)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    prev_flag = os.environ.get("RTDETR_RKNN_BILINEAR_SAMPLE")
+    os.environ["RTDETR_RKNN_BILINEAR_SAMPLE"] = "1"
+    try:
+        model = _load_model_for_export(cfg, checkpoint)
+        wrapped = _RknnModel(model).eval()
+        size_i = int(input_size)
+        data = torch.rand(1, 3, size_i, size_i)
+        _ = wrapped(data)
+
+        export_kw = dict(
+            input_names=["images"],
+            output_names=["pred_logits", "pred_boxes"],
+            opset_version=int(opset_version),
+            verbose=False,
+            do_constant_folding=True,
+        )
+        try:
+            torch.onnx.export(
+                wrapped, data, str(out_path), dynamo=False, **export_kw
+            )
+        except TypeError:
+            torch.onnx.export(wrapped, data, str(out_path), **export_kw)
+
+        if check:
+            import onnx
+
+            m = onnx.load(str(out_path))
+            onnx.checker.check_model(m)
+            grid_ops = [n.op_type for n in m.graph.node if n.op_type == "GridSample"]
+            if grid_ops:
+                raise RuntimeError(
+                    "RKNN 友好 ONNX 仍含 GridSample，请检查 "
+                    "RTDETR_RKNN_BILINEAR_SAMPLE 是否生效"
+                )
+            print("Check export rknn-friendly onnx model done (no GridSample)...")
+
+        if simplify:
+            import onnx
+            import onnxsim
+
+            simplified, ok = onnxsim.simplify(
+                str(out_path),
+                input_shapes={"images": list(data.shape)},
+                dynamic_input_shape=False,
+            )
+            onnx.save(simplified, str(out_path))
+            print(f"Simplify rknn-friendly onnx model {ok}...")
+
+        return out_path
+    finally:
+        if prev_flag is None:
+            os.environ.pop("RTDETR_RKNN_BILINEAR_SAMPLE", None)
+        else:
+            os.environ["RTDETR_RKNN_BILINEAR_SAMPLE"] = prev_flag

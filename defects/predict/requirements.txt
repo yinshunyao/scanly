@@ -1,5 +1,6 @@
 fastapi>=0.110
 uvicorn>=0.27
+python-multipart>=0.0.9
 gradio>=4.44,<6
 ultralytics>=8.3
 opencv-python-headless>=4.8
@@ -10,3 +11,8 @@ onnxruntime>=1.18
 # GPU 机可改装：pip install onnxruntime-gpu（勿与 CPU 包并存）
 # 检测 mark 训练检查点 .pth。已有 CUDA 版 torch 时不要重装 torch。
 rfdetr>=1.11.2
+# 检出后 VLM 分类（cls_backend=vlm）。目标机已有则不要重装/升级 torch。
+# transformers==5.20.2
+# peft==0.21.2
+# RK3588（Python 3.8 toolkit2）：另装 eval_type_backport；.rknn 需 rknnlite/rknn-toolkit2（板上已有）
+# eval_type_backport>=0.2.0

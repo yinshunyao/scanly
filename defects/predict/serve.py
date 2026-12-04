@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
+import os
 import sys
 import tempfile
 import threading
@@ -18,10 +20,15 @@ from pathlib import Path
 from typing import Any, Union
 
 import cv2
-import gradio as gr
 import numpy as np
-from fastapi import Body, FastAPI, File, Form, UploadFile
+from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+
+try:
+    import gradio as gr
+except ImportError:  # RK3588 等边端可只跑 HTTP，不装 Gradio
+    gr = None  # type: ignore[assignment]
 
 _PREDICT_DIR = Path(__file__).resolve().parent
 if str(_PREDICT_DIR) not in sys.path:
@@ -55,6 +62,12 @@ from scheme import (  # noqa: E402
     merge_scheme,
     scheme_public_view,
 )
+from openai_compat import (  # noqa: E402
+    decode_image_url,
+    extract_last_image_url,
+    predict_error_body,
+    wrap_chat_completion,
+)
 
 def dump_jsonable(value: Any) -> Any:
     if isinstance(value, list):
@@ -64,6 +77,51 @@ def dump_jsonable(value: Any) -> Any:
     if hasattr(value, "dict"):
         return value.dict(exclude_unset=True)
     return value
+
+
+def resolve_api_key(predict_cfg: dict[str, Any] | None = None) -> str:
+    """优先级：SCANLY_API_KEY → predict/.api_key → predict.json api_key。"""
+    env_key = str(os.environ.get("SCANLY_API_KEY") or "").strip()
+    if env_key:
+        return env_key
+    key_file = _PREDICT_DIR / ".api_key"
+    if key_file.is_file():
+        try:
+            line = key_file.read_text(encoding="utf-8").strip().splitlines()
+            if line and line[0].strip():
+                return line[0].strip()
+        except OSError:
+            pass
+    cfg = predict_cfg or {}
+    return str(cfg.get("api_key") or "").strip()
+
+
+def extract_request_api_key(request: Request) -> str:
+    auth = str(request.headers.get("Authorization") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return str(request.headers.get("X-Api-Key") or "").strip()
+
+
+class ApiKeyMiddleware(BaseHTTPMiddleware):
+    """配置了 Key 时校验 Bearer / X-Api-Key；未配置则放行（内网兼容）。"""
+
+    def __init__(self, app: Any, expected_key: str) -> None:
+        super().__init__(app)
+        self.expected_key = str(expected_key or "").strip()
+
+    async def dispatch(self, request: Request, call_next: Any) -> Any:
+        if not self.expected_key:
+            return await call_next(request)
+        if request.method.upper() == "OPTIONS":
+            return await call_next(request)
+        got = extract_request_api_key(request)
+        if not got or not hmac.compare_digest(got, self.expected_key):
+            return JSONResponse(
+                {"code": 401, "msg": "unauthorized"},
+                status_code=401,
+            )
+        return await call_next(request)
 
 
 def parse_predict_request(body: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -205,6 +263,7 @@ class DefectServingApp:
         if device is not None:
             cfg["device"] = device
         self.predict_cfg = cfg
+        self.api_key = resolve_api_key(cfg)
         self.pipeline = DefectPredictAll(
             model_path=cfg.get("model_path"),
             predict_cfg=cfg,
@@ -362,7 +421,11 @@ class DefectServingApp:
             scheme_public_view(scheme),
         )
 
-    def build_ui(self) -> gr.Blocks:
+    def build_ui(self):
+        if gr is None:
+            raise RuntimeError(
+                "未安装 gradio，无法挂载调试页；HTTP /v1/predict 仍可用"
+            )
         defaults = index_defects(self.pipeline.base_scheme)
         choices = []
         selected = []
@@ -673,6 +736,103 @@ def register_http_routes(fastapi_app: FastAPI, svc: DefectServingApp) -> None:
                 except OSError:
                     logger.warning("[API] 清理上传临时文件失败: %s", path)
 
+    async def _run_chat_completions(body: dict[str, Any]) -> Any:
+        model = str((body or {}).get("model") or "scanly-defects").strip() or "scanly-defects"
+        tmp: Path | None = None
+        try:
+            try:
+                image_url = extract_last_image_url((body or {}).get("messages"))
+                raw, suffix = decode_image_url(image_url)
+            except ValueError as exc:
+                return JSONResponse(
+                    wrap_chat_completion(
+                        predict_payload=predict_error_body(str(exc)),
+                        model=model,
+                    )
+                )
+            _UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = _UPLOAD_DIR / f"{uuid.uuid4().hex}{suffix}"
+            tmp.write_bytes(raw)
+            extras: dict[str, Any] = {}
+            if (body or {}).get("infer_type") is not None:
+                extras["infer_type"] = (body or {}).get("infer_type")
+            predict_body: dict[str, Any] = {
+                **extras,
+                "cameras": [{"camera": "ch1", "images": [str(tmp)]}],
+            }
+            dumped = dump_jsonable(predict_body)
+            try:
+                _, pred_extras = parse_predict_request(dumped)
+                kind = normalize_infer_type(
+                    pred_extras.get("infer_type"),
+                    default=svc.pipeline.default_infer_type,
+                )
+            except ValueError as exc:
+                return JSONResponse(
+                    wrap_chat_completion(
+                        predict_payload=predict_error_body(str(exc)),
+                        model=model,
+                    )
+                )
+            if not svc.pipeline.is_ready(kind):
+                msg = "OBB模型未加载" if kind == "obb" else "检测模型未加载"
+                if not pred_extras.get("infer_type") and kind != "obb":
+                    msg = "推理服务尚未就绪，请稍后重试"
+                return JSONResponse(
+                    wrap_chat_completion(
+                        predict_payload=predict_error_body(msg),
+                        model=model,
+                    )
+                )
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                svc._api_executor, svc.predict_http, dumped
+            )
+            logger.info(
+                "[API] chat/completions done code=%s elapsed_ms=%s",
+                result.get("code"),
+                result.get("elapsed_ms"),
+            )
+            return JSONResponse(wrap_chat_completion(predict_payload=result, model=model))
+        except ValueError as exc:
+            text = str(exc)
+            if any(x in text for x in ("不存在", "解码", "图片")):
+                text = "读取图片异常"
+            return JSONResponse(
+                wrap_chat_completion(
+                    predict_payload=predict_error_body(text),
+                    model=model,
+                )
+            )
+        except Exception:
+            logger.exception("[API] chat/completions 失败")
+            return JSONResponse(
+                wrap_chat_completion(
+                    predict_payload=predict_error_body("读取图片异常"),
+                    model=model,
+                )
+            )
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("[API] 清理 chat 临时文件失败: %s", tmp)
+
+    @fastapi_app.post(
+        "/v1/chat/completions",
+        summary="OpenAI Chat Completions 兼容推理",
+    )
+    async def v1_chat_completions(body: dict[str, Any] = Body(...)) -> Any:
+        return await _run_chat_completions(body if isinstance(body, dict) else {})
+
+    @fastapi_app.post(
+        "/chat/completions",
+        summary="OpenAI Chat Completions 兼容推理（别名）",
+    )
+    async def chat_completions_alias(body: dict[str, Any] = Body(...)) -> Any:
+        return await _run_chat_completions(body if isinstance(body, dict) else {})
+
 
 def configure_process_logging(level: int = logging.INFO) -> None:
     logging.basicConfig(
@@ -691,38 +851,60 @@ def create_serving_app(
     predict_cfg: dict[str, Any] | None = None,
     device: str | None = None,
     mount_path: str = "/",
+    enable_gradio: bool | None = None,
 ) -> FastAPI:
     svc = DefectServingApp(
         model_path=model_path, predict_cfg=predict_cfg, device=device
     )
-    demo = svc.build_ui().queue(default_concurrency_limit=2)
     fastapi_app = FastAPI(
         title="封边缺陷推理",
         version="scanly-defects-v1",
         description=(
-            "边端 HTTP：本机图片路径（/v1/predict）或 multipart 上传（/v1/predict/upload）。"
-            "infer_type=detect|obb。契约见 scanly/doc/02-dr/缺陷推理/01.HTTP接口文档.md"
+            "边端 HTTP：本机图片路径（/v1/predict）或 multipart 上传（/v1/predict/upload）；"
+            "平台调度：OpenAI 兼容 /v1/chat/completions。"
+            "infer_type=detect|obb。契约见 scanly/doc/02-dr/缺陷推理/01.HTTP接口文档.md。"
+            "配置 API Key 后须带 Authorization: Bearer 或 X-Api-Key。"
         ),
     )
+    if svc.api_key:
+        fastapi_app.add_middleware(ApiKeyMiddleware, expected_key=svc.api_key)
+        logger.info("API Key 鉴权已启用（Bearer / X-Api-Key）")
+    else:
+        logger.warning("未配置 API Key：公网映射时不安全，仅建议内网边端")
     register_http_routes(fastapi_app, svc)
-    return gr.mount_gradio_app(fastapi_app, demo, path=mount_path)
+    use_gradio = bool(enable_gradio) if enable_gradio is not None else gr is not None
+    if use_gradio and gr is not None:
+        demo = svc.build_ui().queue(default_concurrency_limit=2)
+        return gr.mount_gradio_app(fastapi_app, demo, path=mount_path)
+    if use_gradio and gr is None:
+        logger.warning("请求启用 Gradio 但未安装，仅启动 FastAPI HTTP")
+    else:
+        logger.info("Gradio 未挂载（边端 HTTP-only）")
+    return fastapi_app
 
 
 if __name__ == "__main__":
+    import os
+
     configure_process_logging(logging.INFO)
 
-    PREDICT_JSON: str | None = None
+    # 环境变量 SCANLY_PREDICT_JSON 优先（RK3588 可指 config/predict.rk3588.json）
+    PREDICT_JSON: str | None = os.environ.get("SCANLY_PREDICT_JSON") or None
     MODEL_PATH: str | None = None
     OBB_MODEL_PATH: str | None = None
     INFER_TYPE: str | None = None
     SERVER_NAME = "0.0.0.0"
-    # None 时用 predict.json 的 port。4090 对外映射是 6008，写在配置里。
+    # None 时用 predict.json 的 port。4090 对外映射是 6008，写在配置里；RK3588 用 39000。
     SERVER_PORT = None
     INFER_DEVICE: str | None = None
+    # None=有 gradio 则挂载；False=仅 HTTP（RK3588 推荐）
+    ENABLE_GRADIO: bool | None = None
 
     import uvicorn
 
     cfg_path = Path(PREDICT_JSON) if PREDICT_JSON else DEFAULT_PREDICT_JSON
+    if not cfg_path.is_absolute():
+        cfg_path = (_PREDICT_DIR / cfg_path).resolve()
     cfg = load_json(cfg_path) if cfg_path.is_file() else {}
     if OBB_MODEL_PATH:
         cfg["obb_model_path"] = OBB_MODEL_PATH
@@ -730,15 +912,23 @@ if __name__ == "__main__":
         cfg["infer_type"] = INFER_TYPE
     host = str(SERVER_NAME or cfg.get("host") or "0.0.0.0")
     port = int(SERVER_PORT or cfg.get("port") or 37870)
+    enable_gradio = ENABLE_GRADIO
+    if enable_gradio is None and "enable_gradio" in cfg:
+        enable_gradio = bool(cfg.get("enable_gradio"))
     logger.info(
-        "启动服务 %s:%s（Gradio + POST /v1/predict + /v1/predict/upload，detect=%s obb=%s infer_type=%s）",
+        "启动服务 %s:%s cfg=%s（HTTP /v1/predict + /v1/predict/upload，gradio=%s，detect=%s obb=%s infer_type=%s）",
         host,
         port,
+        cfg_path,
+        enable_gradio if enable_gradio is not None else (gr is not None),
         MODEL_PATH or cfg.get("model_path") or "(未配置)",
         cfg.get("obb_model_path") or "(未配置)",
         cfg.get("infer_type") or "obb",
     )
     app = create_serving_app(
-        model_path=MODEL_PATH, predict_cfg=cfg, device=INFER_DEVICE
+        model_path=MODEL_PATH,
+        predict_cfg=cfg,
+        device=INFER_DEVICE,
+        enable_gradio=enable_gradio,
     )
     uvicorn.run(app, host=host, port=port, log_config=None)

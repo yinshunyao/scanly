@@ -30,6 +30,10 @@ License 验签 / 过期 / GPU 列表；解密时机；HTTP 与 Python 契约对�
 | TC-P05 | TensorRT FP16 | ORT 含 TensorRT EP、`device=tensorrt`、**FP32** 密文 | 启动服务或跑 perf | 会话首位为 TensorrtExecutionProvider；可完成推理；缓存目录有引擎文件 | 否 |
 | TC-P07 | TensorRT 不用 FP16 ONNX | `DEVICE=tensorrt` 且配置了 FP16 密文 | 跑 perf | 默认跳过 FP16 路或关闭额外 TRT FP16；不得因 NaN `round` 崩溃 | 是（手工脚本） |
 | TC-P06 | TensorRT 不可用 | `device=tensorrt` 但无 TRT EP | 启动 | 明确失败，不静默降级为仅 CUDA 当成功 | 否 |
+| TC-P08 | RT-DETR v3.3.16 加载 | `predict.json` 指向 `models/v3.3.16`、`kind=rtdetr`、License 含对应 AES | 启动 | 日志 `kind=rtdetr`；`/health/ready` ready；`/v1/labels` 可用 | 否 |
+| TC-P09 | RT-DETR 预测 | 同上 + 样例图路径 | POST `/v1/predict` `infer_type=detect` | 返回三类名之一的框；坐标合理；不报单输入/YOLO 解码错误 | 否 |
+| TC-P10 | YOLO OBB 回归 | 切回 `predict.v1.3-obb.json` + 旧 License/AES | POST `/v1/predict` | 行为与改前一致 | 否 |
+| TC-U01 | decodeRTDETR 单测 | — | `go test ./internal/infer -run TestDecode` | 按 conf 过滤、offset 正确 | 是 |
 | TC-PERF01 | FP32/FP16 性能对比 | 两套密文（或明文）+ 样例图 + GPU ORT | 改 `test_onnx_infer_perf.py` 变量后运行 | 两种精度均可完成 warmup+计时；输出 mean/p50/p95；两者齐全时有加速比 | 是（手工脚本） |
 | TC-PERF02 | TensorRT 对比 | 同上 + DEVICE=tensorrt | 运行 perf | 相对 cuda 的 ort/e2e 延迟可对比；首次慢、二次有缓存 | 是（手工脚本） |
 | TC-O01 | Linux ORT 目录 | `ort_lib_path` 空 | Linux 启动且 License 通过 | 从 `third_party/onnxruntime/libonnxruntime.so` 加载 | 否 |
@@ -46,4 +50,4 @@ License 验签 / 过期 / GPU 列表；解密时机；HTTP 与 Python 契约对�
 |:---|:---|:---|
 | 手工 | curl / gen_license.py | License 与 HTTP |
 | 性能脚本 | `defects/test/test_onnx_infer_perf.py` | FP32/FP16 同图推理延迟；IDE 改变量运行 |
-| 单测 | 默认不写 | 除用户明确要求外不写断言型自动化 |
+| 单测 | `go test ./internal/infer` | RT-DETR 解码 / kind 规范化；ORT 会话级仍以手工为主 |

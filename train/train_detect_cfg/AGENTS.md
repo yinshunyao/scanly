@@ -10,4 +10,4 @@
 | `load_cfg.py` | `merge_model_cfg`：公共 JSON + 入口 JSON |
 | `prepare_dataset.py` | YOLO 检测/OBB 数据准备（VOC 或 LS 导出 → `output_dir`） |
 
-改数据路径、输出目录或类别只改本目录。入口可覆盖公共数据键。`val_classes` 是评估关注类别：检测 core 用它选 `best.pth`，检测 mark 的 test 用它画框和计数；空列表时 core 按全部评估类别，mark 按 `train_classes`。`source_data_root` / `voc_xml_path` / `output_dir` 相对本目录解析。`voc_xml_path` 可为字符串或字符串列表。`voc_split.split_each_dir` 默认 `true`：多目录时每个目录单独划分再合并；`false` 则全部打乱后一次划分。`output_dir` 同时作为预处理 YOLO 根与训练权重输出根。
+改数据路径、输出目录或类别只改本目录。入口可覆盖公共数据键。`val_classes` 是评估关注类别：检测 core 用它选 `best.pth`，检测 mark 的 test 用它画框和计数；空列表时 core 按全部评估类别，mark 按 `train_classes`。`source_data_root` / `voc_xml_path` / `output_dir` 相对本目录解析。`voc_xml_path` 可为字符串或字符串列表，也可为已含 `train/val/test` 的预划分 VOC 根。`voc_split.use_existing_splits=true`：单项时沿用该根 `train/val/test`；多项时对已含 `train/` 的根沿用预划分，其余根按 `split_each_dir` + 比例划分后合并（写出 `test_source_map.json` / `stats.per_source`）。`split_each_dir` 默认 `true`。`output_dir` 同时作为预处理 YOLO 根与训练权重输出根。

@@ -658,7 +658,8 @@ bash tools/build_dual.sh
 |:---|:---|
 | `predict_go/config/predict.json` | 端口（默认 37871）、密文路径、License、ORT 库、`device`（`cpu`/`cuda`）、切片 |
 | `predict_go/config/license.json` | 现场 License（Python `tools/gen_license.py` 生成） |
-| `predict_go/models/*.onnx.enc` | 加密权重（`scanly/train/convert_2_onnx.py` 产出） |
+| `predict_go/models/v3.3.16/*.onnx.enc` | 默认 RT-DETRv2 密文（`tools/encrypt_onnx.py`） |
+| `predict_go/models/**/*.onnx.enc` | 加密权重（YOLO：`convert_2_onnx.py`；RT-DETR：`encrypt_onnx.py`） |
 | `../predict/config/scheme.json` | 默认方案（与 Python 共用） |
 
 环境变量 `SCANLY_PREDICT_GO_ROOT` 可指定服务根目录。
@@ -677,6 +678,20 @@ bash tools/build_dual.sh
 无 NVIDIA GPU 的开发机可以启动并查方案，但 License 不会通过，预测返回授权失败。
 
 ## 转 ONNX 并加密（Ubuntu）
+
+### A. RT-DETRv2（v3.3.16 等，推荐交付）
+
+明文 ONNX 已由 `export_core` / 训练导出后：
+
+```bash
+# 改 tools/encrypt_onnx.py 底部 ONNX_PATH / MODEL_ID / NAMES / IMGSZ
+python3 scanly/defects/predict_go/tools/encrypt_onnx.py
+# 再用 models/v3.3.16/3.3.16.key.json 签发 License（见下文）
+```
+
+默认 `config/predict.json` 已指向 `models/v3.3.16/`，`infer_type=detect`，`conf=0.53`（与 1105 卷交付工作点对齐）。
+
+### B. YOLO `.pt` → 加密 ONNX
 
 在训练机（Ubuntu）上，把 `.pt` 导出为加密 ONNX，供 Go 服务使用。
 

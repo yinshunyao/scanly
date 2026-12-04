@@ -1,0 +1,11 @@
+{
+  "ssh_info": {
+    "host": "192.168.2.123",
+    "port": 22,
+    "user": "shunyao",
+    "public_host": "8.137.33.38",
+    "public_port": 49022
+  },
+  "ssh_endpoint": "shunyao@192.168.2.123:22",
+  "remote_target_dir": "/mnt/MacHDD/scanly样本/"
+}

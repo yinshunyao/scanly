@@ -170,6 +170,18 @@ class Det:
     obb: dict[str, Any]
 
 
+def _probe_onnx_kind(session: Any, meta: dict[str, Any]) -> str:
+    raw = str(meta.get("kind") or "").strip().lower()
+    if raw in {"rtdetr", "rt-detr", "rtdetrv2", "detr"}:
+        return "rtdetr"
+    if raw in {"yolo", "ultralytics"}:
+        return "yolo"
+    names = {str(i.name) for i in session.get_inputs()}
+    if "images" in names and "orig_target_sizes" in names:
+        return "rtdetr"
+    return "yolo"
+
+
 class OnnxEngine:
     def __init__(
         self,
@@ -187,7 +199,6 @@ class OnnxEngine:
 
         self.conf = conf if conf > 0 else 0.25
         self.iou = iou if iou > 0 else 0.45
-        self.imgsz = int(meta.get("imgsz") or 640) or 640
         self.task = (meta.get("task") or task or "obb").strip().lower()
         names_raw = meta.get("names") or {}
         self.names: dict[int, str] = {}
@@ -228,21 +239,94 @@ class OnnxEngine:
             not used or not str(used[0]).startswith("CUDA")
         ):
             raise RuntimeError(f"要求 CUDA，但会话实际 providers={used}")
-        self.input_name = self.session.get_inputs()[0].name
-        self.output_name = self.session.get_outputs()[0].name
+        self.kind = _probe_onnx_kind(self.session, meta)
+        default_imgsz = 1024 if self.kind == "rtdetr" else 640
+        self.imgsz = int(meta.get("imgsz") or default_imgsz) or default_imgsz
+        if self.kind == "rtdetr":
+            self.input_name = "images"
+            self.size_name = "orig_target_sizes"
+            outs = [str(o.name) for o in self.session.get_outputs()]
+            if all(n in outs for n in ("labels", "boxes", "scores")):
+                self.output_names = ["labels", "boxes", "scores"]
+            else:
+                self.output_names = outs[:3]
+            if self.task in ("", "obb"):
+                self.task = "detect"
+        else:
+            self.input_name = self.session.get_inputs()[0].name
+            self.size_name = ""
+            self.output_names = [self.session.get_outputs()[0].name]
         in_type = str(self.session.get_inputs()[0].type or "")
         self.input_dtype = np.float16 if "float16" in in_type else np.float32
-        print(f"[ort] input type={in_type} feed_dtype={self.input_dtype}")
+        print(
+            f"[ort] kind={self.kind} task={self.task} imgsz={self.imgsz} "
+            f"input type={in_type} feed_dtype={self.input_dtype}"
+        )
 
     def predict_rgb(self, rgb: np.ndarray, ox: int = 0, oy: int = 0) -> list[Det]:
+        if self.kind == "rtdetr":
+            return nms(self._predict_rtdetr(rgb, ox=ox, oy=oy), self.iou)
         data, lb = letterbox_chw(rgb, self.imgsz)
         feed = data[np.newaxis, ...].astype(self.input_dtype, copy=False)
         outs = self.session.run(
-            [self.output_name],
+            self.output_names,
             {self.input_name: feed},
         )
         out = np.asarray(outs[0], dtype=np.float32)
         return nms(decode_yolo(out, self.task, self.names, self.conf, lb, ox, oy), self.iou)
+
+    def _predict_rtdetr(self, rgb: np.ndarray, *, ox: int, oy: int) -> list[Det]:
+        h, w = int(rgb.shape[0]), int(rgb.shape[1])
+        side = max(1, int(self.imgsz))
+        from PIL import Image
+
+        resized = np.asarray(
+            Image.fromarray(rgb).resize((side, side), Image.BILINEAR),
+            dtype=np.uint8,
+        )
+        ten = np.ascontiguousarray(resized).transpose(2, 0, 1).astype(self.input_dtype) / np.asarray(
+            255.0, dtype=self.input_dtype
+        )
+        images = ten[np.newaxis, ...]
+        sizes = np.asarray([[int(w), int(h)]], dtype=np.int64)
+        labels, boxes, scores = self.session.run(
+            self.output_names,
+            {self.input_name: images, self.size_name: sizes},
+        )
+        labels_a = np.asarray(labels)
+        boxes_a = np.asarray(boxes)
+        scores_a = np.asarray(scores)
+        if labels_a.ndim == 1:
+            labels_a = labels_a[None, ...]
+            boxes_a = boxes_a[None, ...]
+            scores_a = scores_a[None, ...]
+        lab = labels_a[0]
+        box = boxes_a[0]
+        sco = scores_a[0]
+        n = min(len(lab), len(box), len(sco))
+        out: list[Det] = []
+        for i in range(n):
+            score = float(sco[i])
+            if score < self.conf:
+                continue
+            xyxy = np.asarray(box[i], dtype=float).reshape(-1)
+            if xyxy.size < 4:
+                continue
+            x1 = float(xyxy[0]) + ox
+            y1 = float(xyxy[1]) + oy
+            x2 = float(xyxy[2]) + ox
+            y2 = float(xyxy[3]) + oy
+            cls_id = int(lab[i])
+            name = self.names.get(cls_id, str(cls_id))
+            out.append(
+                Det(
+                    name=name,
+                    score=score,
+                    xyxy=(x1, y1, x2, y2),
+                    obb=xyxy_to_obb(x1, y1, x2, y2),
+                )
+            )
+        return out
 
 
 def letterbox_chw(rgb: np.ndarray, size: int) -> tuple[np.ndarray, LetterboxMeta]:

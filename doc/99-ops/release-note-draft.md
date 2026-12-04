@@ -1,5 +1,17 @@
 # 发布记录草稿
 
+## 2026-11-05
+
+- 归档检测 **v3.3.10**（RT-DETRv2 r34，`cam-all-1105-voc` 预划分；5080）。结论与权重见 `scanly/训练结果/v3.3/v3.3.10/`；总表 `v3.3/说明.md`。
+- 4090 缺陷推理检测权重由 `3.3.1.onnx` 换为 **`3.3.10.onnx`**（`/root/autodl-tmp/models/`）；分类仍 `scanly-cls-v1.1.1`。`predict.json` 已改；supervisord 拉起 `scanly-predict`，`/health/ready` 确认 `model_path` 为 3.3.10。
+
+## 2026-10-29
+
+- Gradio 标签「其它」方框：随包字体子集缺字；优先系统 Noto/文泉驿，缺字回退英文。4090 已装 `fonts-wqy-microhei` / `fonts-noto-cjk`。
+- 4090 推理改 **supervisord** 托管（`predict/supervisor/`），可选 systemd / cron 开机；运维见 `scanly/defects/readme.md`。现网 `cls_drop_names=[]`、`ng_enable=false`。
+- `predict.json` 增加 `ng_enable`：关闭后强制不做 NG 判定（结果无 `[NG]`）。现网暂关。
+- 缺陷推理支持检出后可选二级分类：`cls_enable` + `cls_backend=vlm`（Qwen3-VL-4B LoRA）。配置分类权重、底座、裁剪与丢弃类（`other`）。结果可带 `det_name`/`det_score`。4090 挂 `scanly-cls-v1.1.1`（对应训练归档 `cls-1.1/v1.1.1-cls`），检测仍用 `3.3.1.onnx`。
+
 ## 2026-10-26
 
 - 4090 缺陷推理改挂 RT-DETRv2 `3.3.1.onnx`（`GlueSeam` / `Tackless` / `GlueGap`，1024）。`class_names` 顺序与导出一致。该机 `.venv` 的 onnxruntime 带 CUDAExecutionProvider；没有该 Provider 时回退 CPU。

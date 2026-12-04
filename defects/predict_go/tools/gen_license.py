@@ -166,8 +166,8 @@ def main() -> None:
     # True：打印本机 GPU uuid/name/serial 后退出（现场登记用）
     LIST_LOCAL_GPUS = False
 
-    # todo 需要修改
-    AES_KEY_PATH = _TRAIN_DIR / "output" / "onnx" / "v1.3-cam-all-middle.key.json"
+    # todo 需要修改（v3.3.16 RT-DETR：models/v3.3.16/3.3.16.key.json）
+    AES_KEY_PATH = _GO_ROOT / "models" / "v3.3.16" / "3.3.16.key.json"
     # nvidia-smi --query-gpu=uuid,name,serial --format=csv,noheader
     GPUS: list[dict[str, str]] = [
         {
@@ -179,8 +179,8 @@ def main() -> None:
     # True 且 GPUS 为空时，把本机 nvidia-smi 三列写入 License
     USE_LOCAL_GPUS_IF_EMPTY = False
     CUSTOMER = ""
-    MODEL_ID = "cam123-0820-obb"
-    NOTE = ""
+    MODEL_ID = "3.3.16"
+    NOTE = "RT-DETRv2 r18 detect GlueSeam/Tackless/GlueGap"
     EXPIRES_AT = ""  # 空=不过期；例 "2027-12-31T23:59:59+08:00"
     OUTPUT_PATH = _GO_ROOT / "config" / "license.json"
     VERIFY_AFTER_SIGN = True
@@ -208,7 +208,9 @@ def main() -> None:
     if not PRIVATE_KEY_PATH.is_file():
         raise SystemExit(f"私钥不存在，请先设 INIT_KEYS=True 运行: {PRIVATE_KEY_PATH}")
     if not Path(AES_KEY_PATH).is_file():
-        raise SystemExit(f"模型密钥不存在，请先运行 convert_2_onnx.py: {AES_KEY_PATH}")
+        raise SystemExit(
+            f"模型密钥不存在，请先运行 convert_2_onnx.py 或 tools/encrypt_onnx.py: {AES_KEY_PATH}"
+        )
 
     aes_key, key_meta = load_key_file(AES_KEY_PATH)
     model_id = MODEL_ID or str(key_meta.get("model_id") or "")
