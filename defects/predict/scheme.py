@@ -227,6 +227,57 @@ def bbox_metrics(
     )
 
 
+def reported_names_from_dets(
+    dets: list[dict[str, Any]], scheme: dict[str, Any]
+) -> set[str]:
+    """按各类基础 confidence 判断本图「已报出」的类名集合。"""
+    idx = index_defects(scheme)
+    out: set[str] = set()
+    for det in dets:
+        if not isinstance(det, dict):
+            continue
+        name = str(det.get("name") or "")
+        cfg = idx.get(name)
+        if not cfg or cfg.get("enable") is False:
+            continue
+        th = float(cfg.get("confidence") if cfg.get("confidence") is not None else 0.0)
+        if float(det.get("score") or 0.0) >= th:
+            out.add(name)
+    return out
+
+
+def effective_confidence(
+    name: str, scheme: dict[str, Any], reported: set[str]
+) -> float | None:
+    """报出门限：基础 confidence，并可按 confidence_when 在「某类已报出」时抬高。
+
+    ``confidence_when`` 示例（写在 defects[] 项上）::
+
+        "confidence": 0.48,
+        "confidence_when": [
+          {"when_name": "Longer", "confidence": 0.75}
+        ]
+
+    当 ``reported`` 含 ``when_name`` 时，取 max(基础, 条件 confidence)。
+    未知类返回 None（不按方案卡分）。
+    """
+    cfg = index_defects(scheme).get(str(name))
+    if cfg is None:
+        return None
+    conf_th = float(cfg.get("confidence") if cfg.get("confidence") is not None else 0.0)
+    for rule in cfg.get("confidence_when") or []:
+        if not isinstance(rule, dict):
+            continue
+        when_name = str(rule.get("when_name") or rule.get("when") or "").strip()
+        if not when_name or when_name not in reported:
+            continue
+        boost = rule.get("confidence")
+        if boost is None:
+            continue
+        conf_th = max(conf_th, float(boost))
+    return conf_th
+
+
 def judge_box(
     *,
     name: str,
@@ -241,11 +292,13 @@ def judge_box(
     width_px: float | None = None,
     height_px: float | None = None,
     extra: dict[str, Any] | None = None,
+    confidence_override: float | None = None,
 ) -> dict[str, Any] | None:
     """
     返回一条 results 项；应丢弃时返回 None。
     未知类：保留但 ng/贴标/排出均为 false。
     width_px/height_px 有值时按该尺寸做 mm 判定（OBB 真实宽高）；否则用外接框。
+    confidence_override：非空时替代方案基础 confidence（用于 confidence_when 抬阈）。
     """
     channels = normalize_channels(scheme.get("channels"))
     cfg = index_defects(scheme).get(str(name))
@@ -263,7 +316,12 @@ def judge_box(
             return None
         if laminating and not bool(cfg.get("detect_when_laminating")):
             return None
-        conf_th = float(cfg.get("confidence") if cfg.get("confidence") is not None else 0.0)
+        if confidence_override is not None:
+            conf_th = float(confidence_override)
+        else:
+            conf_th = float(
+                cfg.get("confidence") if cfg.get("confidence") is not None else 0.0
+            )
         if score < conf_th:
             return None
 
@@ -317,19 +375,33 @@ def scheme_public_view(scheme: dict[str, Any]) -> dict[str, Any]:
     for item in scheme.get("defects") or []:
         if not isinstance(item, dict):
             continue
-        defects.append(
-            {
-                "name": str(item.get("name") or ""),
-                "cn_name": str(item.get("cn_name") or cn_name_of(item.get("name") or "")),
-                "enable": bool(item.get("enable", True)),
-                "confidence": float(item.get("confidence") or 0),
-                "detect_when_laminating": bool(item.get("detect_when_laminating")),
-                "area_mm2": float(item.get("area_mm2") or 0),
-                "ng": _as_rule(item.get("ng")),
-                "label": _as_rule(item.get("label")),
-                "discharge": _as_rule(item.get("discharge")),
-            }
-        )
+        row = {
+            "name": str(item.get("name") or ""),
+            "cn_name": str(item.get("cn_name") or cn_name_of(item.get("name") or "")),
+            "enable": bool(item.get("enable", True)),
+            "confidence": float(item.get("confidence") or 0),
+            "detect_when_laminating": bool(item.get("detect_when_laminating")),
+            "area_mm2": float(item.get("area_mm2") or 0),
+            "ng": _as_rule(item.get("ng")),
+            "label": _as_rule(item.get("label")),
+            "discharge": _as_rule(item.get("discharge")),
+        }
+        when_rules = []
+        for rule in item.get("confidence_when") or []:
+            if not isinstance(rule, dict):
+                continue
+            when_name = str(rule.get("when_name") or rule.get("when") or "").strip()
+            if not when_name or rule.get("confidence") is None:
+                continue
+            when_rules.append(
+                {
+                    "when_name": when_name,
+                    "confidence": float(rule.get("confidence")),
+                }
+            )
+        if when_rules:
+            row["confidence_when"] = when_rules
+        defects.append(row)
     return {
         "scheme_name": str(scheme.get("scheme_name") or ""),
         "mm_per_px": float(scheme.get("mm_per_px") or 0.03),

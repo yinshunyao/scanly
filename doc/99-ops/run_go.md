@@ -115,16 +115,34 @@ which gcc
 
 #### 3. （可选）交叉编译到 Windows
 
-本机 Ubuntu 打 Windows 二进制时，除 Go 外还需 MinGW：
+> **备注（Win10 / 现网，以 2026-12 为准）**  
+> - **主路径不是下面的 MinGW**：无 sudo、无系统 MinGW 时（如比昂 5080），用用户目录 **Go + Zig** 作 CGO 交叉编译；命令与重编记录见 `study/配置信息/2080Ti/实际操作.md`（`CC=$HOME/sdk/zig-cc-windows`）。  
+> - 发布 exe 须带 ldflags：`-X main.ortFlavor=ort-new`（配 ORT ≥1.24）以及按需 `-X main.appVersion=v1.1`。  
+> - **程序 / 模型分包**：`predict_go/dist/program-v1.1/`（exe + ORT 1.24.4 DLL + 基础 `predict.json`）与 `dist/models/v3.3.xx/`（enc/meta + **license** + scheme）；拼装见同目录 `dist/README.md`。现场 Win10（如 2080 Ti，SM 7.5）走 **ort-new + ORT 1.24.x GPU + CUDA12/cuDNN9**，不必用 V100 的 ort118/CUDA11；逐步部署见 `study/配置信息/2080Ti/部署scanly-go-r18.md`。  
+> - 下文 MinGW 仅作「本机已装 mingw-w64」时的备选，与现网 Zig 产物等价（仍须同一套 ldflags / ORT 配对）。
+
+本机 Ubuntu 已装 MinGW 时可：
 
 ```bash
 sudo apt install -y gcc-mingw-w64
 cd scanly/defects/predict_go
 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc GOOS=windows GOARCH=amd64 \
-  go build -o scanly-defects-go.exe ./cmd/server
+  go build -ldflags "-X main.ortFlavor=ort-new -X main.appVersion=v1.1" \
+  -o scanly-defects-go.exe ./cmd/server
 ```
 
-产物在 Windows 上运行，仍需 Windows 版 `onnxruntime.dll`（见下节 ORT）。
+**Zig（现网常用，示例）**：
+
+```bash
+export PATH=$HOME/sdk/go/bin:$PATH
+export GOPROXY=https://goproxy.cn,direct
+cd ~/scanly/predict_go   # 或仓库内 scanly/defects/predict_go
+CGO_ENABLED=1 CC=$HOME/sdk/zig-cc-windows GOOS=windows GOARCH=amd64 \
+  go build -ldflags "-X main.ortFlavor=ort-new -X main.appVersion=v1.1" \
+  -o dist/scanly-defects-go.exe ./cmd/server
+```
+
+产物在 Windows 上运行，仍需 Windows 版 ORT（现网程序包装的是 **1.24.4** `third_party_win/onnxruntime/`，见下节 ORT 与 `dist/program-v1.1/`）。
 
 #### 4. ONNX Runtime（Linux，编译机可一并准备）
 
@@ -658,7 +676,7 @@ bash tools/build_dual.sh
 |:---|:---|
 | `predict_go/config/predict.json` | 端口（默认 37871）、密文路径、License、ORT 库、`device`（`cpu`/`cuda`）、切片 |
 | `predict_go/config/license.json` | 现场 License（Python `tools/gen_license.py` 生成） |
-| `predict_go/models/v3.3.16/*.onnx.enc` | 默认 RT-DETRv2 密文（`tools/encrypt_onnx.py`） |
+| `predict_go/models/v3.3.24/*.onnx.enc` | 默认 RT-DETRv2 r18 七类密文（`tools/encrypt_onnx.py`） |
 | `predict_go/models/**/*.onnx.enc` | 加密权重（YOLO：`convert_2_onnx.py`；RT-DETR：`encrypt_onnx.py`） |
 | `../predict/config/scheme.json` | 默认方案（与 Python 共用） |
 
@@ -679,17 +697,17 @@ bash tools/build_dual.sh
 
 ## 转 ONNX 并加密（Ubuntu）
 
-### A. RT-DETRv2（v3.3.16 等，推荐交付）
+### A. RT-DETRv2（v3.3.24 七类 r18，推荐交付）
 
-明文 ONNX 已由 `export_core` / 训练导出后：
+明文 ONNX 已由 `export_core` / 训练导出后（建议在 **4090** 上加密与交叉编译打包，不必拉回本机）：
 
 ```bash
-# 改 tools/encrypt_onnx.py 底部 ONNX_PATH / MODEL_ID / NAMES / IMGSZ
+# 默认已指向 models/v3.3.24；确认 ONNX_PATH / 七类 NAMES 后运行
 python3 scanly/defects/predict_go/tools/encrypt_onnx.py
-# 再用 models/v3.3.16/3.3.16.key.json 签发 License（见下文）
+# 再用 models/v3.3.24/3.3.24.key.json 签发 License（见下文）
 ```
 
-默认 `config/predict.json` 已指向 `models/v3.3.16/`，`infer_type=detect`，`conf=0.53`（与 1105 卷交付工作点对齐）。
+默认 `config/predict.json` 已指向 `models/v3.3.24/`，`infer_type=detect`，`conf=0.1`（模型地板；类 thr 走 scheme）。
 
 ### B. YOLO `.pt` → 加密 ONNX
 

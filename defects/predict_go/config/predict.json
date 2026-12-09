@@ -1,10 +1,16 @@
 {
+  "_readme": {
+    "conf": "模型出框地板分。须 ≤ scheme 各类 confidence 与 post_process 锚框 by_conf。",
+    "post_process.ior_same": "同类 NMS：IoU≥iou 或 IoS≥该值时合并为单框；置信度取 max；几何取两框交集。",
+    "post_process.suppress_by_class": "定向抑制：by 类框（score≥by_conf）与 suppress 类框 IoU/IoS 达阈时删 suppress。",
+    "post_process.cross_class_suppress": "易混类对 WTA：仅 pairs 内异类重叠时留更高分。"
+  },
   "host": "0.0.0.0",
   "port": 37871,
   "infer_type": "detect",
-  "model_enc_path": "models/v3.3.16/3.3.16.onnx.enc",
+  "model_enc_path": "models/v3.3.24/3.3.24.onnx.enc",
   "obb_model_enc_path": "",
-  "detect_meta_path": "models/v3.3.16/3.3.16.meta.json",
+  "detect_meta_path": "models/v3.3.24/3.3.24.meta.json",
   "obb_meta_path": "",
   "license_path": "config/license.json",
   "scheme_path": "../predict/config/scheme.json",
@@ -14,7 +20,37 @@
   "trt_engine_cache_path": "models/trt_cache",
   "clip_size": 0,
   "overlap_size": 120,
-  "conf": 0.53,
+  "conf": 0.1,
   "iou": 0.45,
-  "mm_per_px": 0.03
+  "mm_per_px": 0.03,
+  "post_process": {
+    "ior_same": 0.65,
+    "suppress_by_class": {
+      "enable": true,
+      "rules": [
+        {
+          "suppress": "GlueResidue",
+          "by": "ResidualTape",
+          "iou": 0.3,
+          "ios": 0.65,
+          "by_conf": 0.1
+        }
+      ]
+    },
+    "cross_class_suppress": {
+      "enable": true,
+      "iou": 0.3,
+      "ios": 0.65,
+      "score_gap": 0.0,
+      "pairs": [
+        ["GlueGap", "GlueResidue"],
+        ["ClampGlue", "GlueResidue"],
+        ["GlueResidue", "GlueSeam"],
+        ["Tackless", "GlueSeam"],
+        ["GlueGap", "GlueSeam"],
+        ["ResidualTape", "GlueResidue"],
+        ["Longer", "ResidualTape"]
+      ]
+    }
+  }
 }

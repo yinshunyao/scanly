@@ -345,23 +345,29 @@ func (e *Engine) predictYOLO(img image.Image, ox, oy int) ([]Det, error) {
 	}
 	defer in.Destroy()
 	outputs := []ort.Value{nil}
+	// 单 session 非线程安全：Run + 拷出输出须同一把锁；预处理/解码可并发。
 	e.mu.Lock()
 	err = e.session.Run([]ort.Value{in}, outputs)
-	e.mu.Unlock()
 	if err != nil {
+		e.mu.Unlock()
 		return nil, err
 	}
 	if len(outputs) == 0 || outputs[0] == nil {
+		e.mu.Unlock()
 		return nil, fmt.Errorf("ONNX 无输出")
 	}
-	defer outputs[0].Destroy()
-
 	outData, outShape, err := readOutputFloat32(outputs[0], e.outputFP16)
 	if err != nil {
+		outputs[0].Destroy()
+		e.mu.Unlock()
 		return nil, err
 	}
-	dets := decodeYOLO(outData, outShape, e.task, e.names, e.conf, meta, ox, oy)
-	return NMS(dets, e.iou), nil
+	outData = cloneFloat32(outData)
+	outShape = cloneShape(outShape)
+	outputs[0].Destroy()
+	e.mu.Unlock()
+	// 仅 conf 过滤；同类合并 NMS / 类间后处理在 pipeline.ApplyPostProcess 统一做（对齐 Python）
+	return decodeYOLO(outData, outShape, e.task, e.names, e.conf, meta, ox, oy), nil
 }
 
 func (e *Engine) predictRTDETR(img image.Image, ox, oy int) ([]Det, error) {
@@ -390,33 +396,48 @@ func (e *Engine) predictRTDETR(img image.Image, ox, oy int) ([]Det, error) {
 	outputs := []ort.Value{nil, nil, nil}
 	e.mu.Lock()
 	err = e.session.Run([]ort.Value{inImg, inSize}, outputs)
-	e.mu.Unlock()
 	if err != nil {
+		e.mu.Unlock()
 		return nil, err
 	}
-	for i := range outputs {
-		if outputs[i] != nil {
-			defer outputs[i].Destroy()
-		}
-	}
 	if outputs[0] == nil || outputs[1] == nil || outputs[2] == nil {
+		for _, o := range outputs {
+			if o != nil {
+				o.Destroy()
+			}
+		}
+		e.mu.Unlock()
 		return nil, fmt.Errorf("RT-DETR ONNX 输出不完整")
 	}
 
 	labels, labelShape, err := readOutputInt64(outputs[0])
 	if err != nil {
+		destroyValues(outputs)
+		e.mu.Unlock()
 		return nil, err
 	}
 	boxes, boxShape, err := readOutputFloat32(outputs[1], e.outputFP16)
 	if err != nil {
+		destroyValues(outputs)
+		e.mu.Unlock()
 		return nil, err
 	}
 	scores, scoreShape, err := readOutputFloat32(outputs[2], e.outputFP16)
 	if err != nil {
+		destroyValues(outputs)
+		e.mu.Unlock()
 		return nil, err
 	}
-	dets := decodeRTDETR(labels, boxes, scores, labelShape, boxShape, scoreShape, e.names, e.conf, ox, oy)
-	return NMS(dets, e.iou), nil
+	labels = cloneInt64(labels)
+	labelShape = cloneShape(labelShape)
+	boxes = cloneFloat32(boxes)
+	boxShape = cloneShape(boxShape)
+	scores = cloneFloat32(scores)
+	scoreShape = cloneShape(scoreShape)
+	destroyValues(outputs)
+	e.mu.Unlock()
+	// 仅 conf 过滤；整图后处理见 pipeline.ApplyPostProcess（对齐 Python predict_tile → apply_post_process_boxes）
+	return decodeRTDETR(labels, boxes, scores, labelShape, boxShape, scoreShape, e.names, e.conf, ox, oy), nil
 }
 
 func (e *Engine) Kind() string {
@@ -424,6 +445,48 @@ func (e *Engine) Kind() string {
 		return kindYOLO
 	}
 	return e.kind
+}
+
+func (e *Engine) Imgsz() int {
+	if e == nil {
+		return 0
+	}
+	return e.imgsz
+}
+
+func destroyValues(vals []ort.Value) {
+	for _, o := range vals {
+		if o != nil {
+			o.Destroy()
+		}
+	}
+}
+
+func cloneFloat32(src []float32) []float32 {
+	if len(src) == 0 {
+		return src
+	}
+	out := make([]float32, len(src))
+	copy(out, src)
+	return out
+}
+
+func cloneInt64(src []int64) []int64 {
+	if len(src) == 0 {
+		return src
+	}
+	out := make([]int64, len(src))
+	copy(out, src)
+	return out
+}
+
+func cloneShape(src ort.Shape) ort.Shape {
+	if len(src) == 0 {
+		return src
+	}
+	out := make(ort.Shape, len(src))
+	copy(out, src)
+	return out
 }
 
 func readOutputFloat32(v ort.Value, expectFP16 bool) ([]float32, ort.Shape, error) {

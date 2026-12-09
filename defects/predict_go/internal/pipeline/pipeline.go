@@ -3,7 +3,6 @@ package pipeline
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"scanly/defects/predict_go/internal/config"
@@ -13,7 +12,6 @@ import (
 )
 
 type Service struct {
-	mu          sync.Mutex
 	cfg         config.Predict
 	defaultType string
 	detect      *infer.Engine
@@ -176,8 +174,7 @@ func (s *Service) predictPath(path, boardID, cameraID string, laminating bool, m
 	if kind == "detect" {
 		engine = s.detect
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// HTTP 可并发：读图/后处理/scheme 判定不串行；仅 Engine.session.Run（GPU）在 infer 内加锁。
 	sch := scheme.Merge(s.Scheme.Snapshot(), overlay)
 	scale := s.cfg.MMPerPx
 	if v, ok := sch["mm_per_px"].(float64); ok && v > 0 {
@@ -196,15 +193,26 @@ func (s *Service) predictPath(path, boardID, cameraID string, laminating bool, m
 		}
 		raw = append(raw, dets...)
 	}
-	raw = infer.NMS(raw, s.cfg.Iou)
+	// 与 Python 一致：整图拼框后再做同类合并 NMS + suppress_by_class + cross_class_suppress
+	raw = infer.ApplyPostProcess(raw, s.cfg.Iou, s.cfg.PostProcess)
+	named := make([]scheme.NamedScore, 0, len(raw))
+	for _, det := range raw {
+		named = append(named, scheme.NamedScore{Name: det.Name, Score: det.Score})
+	}
+	reported := scheme.ReportedNames(named, sch)
 	var results []map[string]any
 	ngCount := 0
 	for _, det := range raw {
 		obb := det.OBB
+		var confOv *float64
+		if th, ok := scheme.EffectiveConfidence(det.Name, sch, reported); ok {
+			v := th
+			confOv = &v
+		}
 		judged := scheme.JudgeBox(det.Name, det.Score, det.XYXY[0], det.XYXY[1], det.XYXY[2], det.XYXY[3], sch, scale, laminating, obb.Width, obb.Height, map[string]any{
 			"infer_type": kind,
 			"obb":        obb,
-		})
+		}, confOv)
 		if judged == nil {
 			continue
 		}

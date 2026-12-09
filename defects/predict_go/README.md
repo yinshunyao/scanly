@@ -6,7 +6,7 @@
 
 | kind | 来源 | 输入 / 输出 | 默认配置 |
 |:---|:---|:---|:---|
-| `rtdetr` | RT-DETRv2（如 **v3.3.16**） | `images`+`orig_target_sizes` → `labels`/`boxes`/`scores` | `config/predict.json`（`infer_type=detect`，`conf=0.53`） |
+| `rtdetr` | RT-DETRv2（默认 **v3.3.24** 七类 r18） | `images`+`orig_target_sizes` → `labels`/`boxes`/`scores` | `config/predict.json`（`infer_type=detect`，`conf=0.1`） |
 | `yolo` | Ultralytics detect/obb | 单输入单输出 | `config/predict.v1.3-obb.json` |
 
 接口字段见 [`scanly/doc/02-dr/缺陷推理/01.HTTP接口文档.md`](../../doc/02-dr/缺陷推理/01.HTTP接口文档.md)。运行参数见 [`scanly/doc/99-ops/run_go.md`](../../doc/99-ops/run_go.md)。
@@ -36,12 +36,12 @@
 
 产出：`{id}.onnx.enc`、`{id}.meta.json`、`{id}.key.json`。把前两个拷到 `models/`，`.key.json` 留在厂商侧。
 
-### RT-DETRv2（已有 `.onnx`，如 v3.3.16）
+### RT-DETRv2（已有 `.onnx`，默认 v3.3.24）
 
-1. 明文 ONNX：训练机 `export_core` / `best.onnx`（或外盘归档 `3.3.16.onnx`）。
-2. 改 `tools/encrypt_onnx.py` 底部变量后运行：`KIND=rtdetr`、`TASK=detect`、`IMGSZ=1024`、三类 `NAMES`。
-3. 产出放入 `models/v3.3.16/`：`3.3.16.onnx.enc`、`3.3.16.meta.json`、`3.3.16.key.json`（密钥仅厂商）。
-4. 用该 `.key.json` 重新签发 `license.json`（`tools/gen_license.py`）。
+1. 明文 ONNX：训练机 `…/v3.3.24/core_r18/best.onnx`（或外盘 `3.3.24.onnx`），放到 `models/v3.3.24/3.3.24.onnx`。
+2. 运行 `tools/encrypt_onnx.py`（默认已是 `KIND=rtdetr`、七类 `NAMES`、`IMGSZ=1024`）。
+3. 产出：`3.3.24.onnx.enc`、`3.3.24.meta.json`、`3.3.24.key.json`（密钥仅厂商）。
+4. 用该 `.key.json` 签发 `license.json`（`tools/gen_license.py`；2080Ti 自用 GPU 已预填）。
 
 依赖：`pip install -r scanly/train/requirements.txt` 与 `tools/requirements.txt`（含 `cryptography`）。
 
@@ -75,6 +75,16 @@ Go 通过 ONNX Runtime 推理；`ort_lib_path` 为空时按操作系统自动选
 
 ## 5. 编译与启动
 
+**本机发布布局**（`dist/`）：
+
+| 路径 | 跟随 | 内容 |
+|:---|:---|:---|
+| `dist/program-v1.1/` | 程序 | exe（`version=v1.1`）+ ORT 1.24.4 + 基础 `config/predict.json` |
+| `dist/models/v3.3.24/` | 模型 | enc/meta + **license** + scheme + 算法 `predict.json` |
+| `dist/models/v3.3.25/` | 模型 | 同上（r50） |
+
+现场拼装见 `dist/README.md` 与各目录 `交付清单.md`。License 与模型版一一对应，换模必换 license。
+
 **发布请打两个二进制**（与现场 ORT 主版本配对）：
 
 ```bash
@@ -95,7 +105,7 @@ bash tools/build_dual.sh
 
 或设置 `SCANLY_PREDICT_GO_ROOT` 指向本目录后再运行二进制。启动日志含 `flavor=ort-new|ort118`。
 
-`config/predict.json`（默认 **v3.3.16 RT-DETR**）：`model_enc_path`、`detect_meta_path`、`infer_type=detect`、`conf=0.53`。旧 OBB 用 `config/predict.v1.3-obb.json` 覆盖或改路径。`license_path`、`scheme_path`（默认同 Python 的 `../predict/config/scheme.json`）。
+`config/predict.json`（默认 **v3.3.24 RT-DETR 七类**）：`model_enc_path`、`detect_meta_path`、`infer_type=detect`、`conf=0.1`（模型地板；类 thr 仍走 scheme）。`post_process` 与 Python `predict/config/predict.json` 对齐：同类合并 NMS（`ior_same`）、`suppress_by_class`（残带滤残胶）、`cross_class_suppress`（易混类对 WTA）；拼完整图框后统一执行。旧 OBB 用 `config/predict.v1.3-obb.json`（后处理默认关）。`license_path`、`scheme_path`（默认同 Python 的 `../predict/config/scheme.json`）。
 
 ## 6. HTTP（无页面）
 

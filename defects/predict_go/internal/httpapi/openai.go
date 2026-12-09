@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -103,6 +102,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.svc.PredictCameras(cameras, extras)
 	if err != nil {
+		s.stats.addErr()
 		msg := err.Error()
 		if strings.Contains(msg, "不存在") || strings.Contains(msg, "解码") || strings.Contains(msg, "图片") {
 			msg = "读取图片异常"
@@ -110,7 +110,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeChatErr(w, model, msg)
 		return
 	}
-	log.Printf("chat/completions cameras=1")
+	s.stats.addOK(1, asFloat(result["elapsed_ms"]))
 	writeJSON(w, 200, wrapChatCompletion(model, result))
 }
 

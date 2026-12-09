@@ -16,5 +16,20 @@
   "overlap_size": 120,
   "conf": 0.25,
   "iou": 0.45,
-  "mm_per_px": 0.03
+  "mm_per_px": 0.03,
+  "post_process": {
+    "ior_same": 0.65,
+    "suppress_by_class": {
+      "enable": false,
+      "rules": []
+    },
+    "cross_class_suppress": {
+      "enable": false,
+      "iou": 0.3,
+      "ios": 0.65,
+      "score_gap": 0.0,
+      "pairs": []
+    }
+  }
 }
+

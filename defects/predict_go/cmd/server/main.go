@@ -18,12 +18,13 @@ import (
 	"scanly/defects/predict_go/internal/scheme"
 )
 
-// 发布双二进制时用 -ldflags "-X main.ortFlavor=ort118" 等注入；默认 ort-new（API24 / ORT≥1.24）
+// 发布时用 -ldflags 注入；默认 ort-new（API24 / ORT≥1.24）、程序版本见 appVersion
 var ortFlavor = "ort-new"
+var appVersion = "dev"
 
 func main() {
 	log.SetFlags(log.LstdFlags)
-	log.Printf("scanly-defects-go flavor=%s goos=%s goarch=%s", ortFlavor, runtime.GOOS, runtime.GOARCH)
+	log.Printf("scanly-defects-go version=%s flavor=%s goos=%s goarch=%s", appVersion, ortFlavor, runtime.GOOS, runtime.GOARCH)
 	root, err := config.FindRoot()
 	if err != nil {
 		log.Fatal(err)
@@ -43,7 +44,13 @@ func main() {
 	svc.LicenseMsg = st.Msg
 	svc.LocalGPUs = st.GPUsLocal
 	svc.LicensedGPU = st.GPUsLicensed
-	log.Printf("license valid=%v msg=%s", st.Valid, st.Msg)
+	licModel := ""
+	if lic != nil {
+		licModel = strings.TrimSpace(lic.ModelID)
+	}
+	log.Printf("license valid=%v msg=%s model_id=%s path=%s", st.Valid, st.Msg, licModel, cfg.LicensePath)
+	log.Printf("config infer_type=%s detect_enc=%s detect_meta=%s conf=%.3f iou=%.3f",
+		cfg.InferType, cfg.ModelEncPath, cfg.DetectMetaPath, cfg.Conf, cfg.Iou)
 
 	if st.Valid && lic != nil {
 		if err := infer.EnsureORT(ortLib(cfg, root)); err != nil {
@@ -57,21 +64,21 @@ func main() {
 			}
 			var detectEng, obbEng *infer.Engine
 			if detectPath != "" {
-				eng, err := loadEncrypted(detectPath, cfg.DetectMetaPath, "detect", lic.AESKey, cfg)
+				eng, metaID, err := loadEncrypted(detectPath, cfg.DetectMetaPath, "detect", lic.AESKey, cfg, licModel)
 				if err != nil {
-					log.Printf("检测模型未加载: %v", err)
+					log.Printf("检测模型未加载: model_id=%s enc=%s err=%v", metaID, detectPath, err)
 				} else {
 					detectEng = eng
-					log.Printf("已加载 detect: %s", detectPath)
+					log.Printf("已加载 detect model_id=%s kind=%s imgsz=%d enc=%s", metaID, eng.Kind(), eng.Imgsz(), detectPath)
 				}
 			}
 			if obbPath != "" {
-				eng, err := loadEncrypted(obbPath, cfg.OBBMetaPath, "obb", lic.AESKey, cfg)
+				eng, metaID, err := loadEncrypted(obbPath, cfg.OBBMetaPath, "obb", lic.AESKey, cfg, licModel)
 				if err != nil {
-					log.Printf("OBB模型未加载: %v", err)
+					log.Printf("OBB模型未加载: model_id=%s enc=%s err=%v", metaID, obbPath, err)
 				} else {
 					obbEng = eng
-					log.Printf("已加载 obb: %s", obbPath)
+					log.Printf("已加载 obb model_id=%s kind=%s imgsz=%d enc=%s", metaID, eng.Kind(), eng.Imgsz(), obbPath)
 				}
 			}
 			svc.SetEngines(detectEng, obbEng)
@@ -118,24 +125,38 @@ func defaultORTNames() []string {
 	}
 }
 
-func loadEncrypted(encPath, metaPath, task string, key []byte, cfg config.Predict) (*infer.Engine, error) {
+func loadEncrypted(encPath, metaPath, task string, key []byte, cfg config.Predict, licenseModelID string) (*infer.Engine, string, error) {
+	meta, metaErr := infer.LoadMeta(metaPath)
+	metaID := strings.TrimSpace(meta.ModelID)
+	if metaErr != nil {
+		meta = infer.Meta{Task: task, Imgsz: 640}
+		metaID = ""
+		log.Printf("meta 未读到 path=%s err=%v（仍尝试解密）", metaPath, metaErr)
+	} else {
+		log.Printf("准备加载 model_id=%s task=%s kind=%s imgsz=%d meta=%s",
+			metaID, meta.Task, meta.Kind, meta.Imgsz, metaPath)
+		if licenseModelID != "" && metaID != "" && licenseModelID != metaID {
+			log.Printf("警告: license.model_id=%s 与 meta.model_id=%s 不一致，解密很可能失败，请用该版 key 重签 license",
+				licenseModelID, metaID)
+		}
+	}
 	blob, err := os.ReadFile(encPath)
 	if err != nil {
-		return nil, err
+		return nil, metaID, err
 	}
 	plain, err := cryptoenc.Decrypt(blob, key)
 	if err != nil {
-		return nil, err
-	}
-	meta, err := infer.LoadMeta(metaPath)
-	if err != nil {
-		meta = infer.Meta{Task: task, Imgsz: 640}
+		return nil, metaID, err
 	}
 	if strings.TrimSpace(meta.Task) == "" {
 		meta.Task = task
 	}
 	// kind 以 meta 为准（rtdetr / yolo）；空则 NewEngine 按 ONNX 输入名探测
-	return infer.NewEngine(plain, meta, cfg.Device, cfg.Conf, cfg.Iou, cfg.TrtEngineCachePath, cfg.TrtFP16())
+	eng, err := infer.NewEngine(plain, meta, cfg.Device, cfg.Conf, cfg.Iou, cfg.TrtEngineCachePath, cfg.TrtFP16())
+	if err != nil {
+		return nil, metaID, err
+	}
+	return eng, metaID, nil
 }
 
 func fileExists(p string) bool {

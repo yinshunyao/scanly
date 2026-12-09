@@ -143,7 +143,63 @@ func Merge(base, overlay map[string]any) map[string]any {
 	return out
 }
 
-func JudgeBox(name string, score, left, top, right, bottom float64, sch map[string]any, mmPerPx float64, laminating bool, widthPx, heightPx float64, extra map[string]any) map[string]any {
+// NamedScore 用于按基础 confidence 判断「本图已报出」的类。
+type NamedScore struct {
+	Name  string
+	Score float64
+}
+
+// ReportedNames 返回 score≥该类基础 confidence 的类名集合。
+func ReportedNames(items []NamedScore, sch map[string]any) map[string]struct{} {
+	idx := indexDefects(sch)
+	out := map[string]struct{}{}
+	for _, it := range items {
+		cfg := idx[it.Name]
+		if cfg == nil {
+			continue
+		}
+		if enable, exists := cfg["enable"]; exists && !asBool(enable) {
+			continue
+		}
+		if it.Score >= asFloat(cfg["confidence"]) {
+			out[it.Name] = struct{}{}
+		}
+	}
+	return out
+}
+
+// EffectiveConfidence 基础 confidence，并可按 confidence_when 在某类已报出时抬高。
+// 未知类 ok=false。
+func EffectiveConfidence(name string, sch map[string]any, reported map[string]struct{}) (float64, bool) {
+	cfg := indexDefects(sch)[name]
+	if cfg == nil {
+		return 0, false
+	}
+	confTh := asFloat(cfg["confidence"])
+	for _, raw := range asSlice(cfg["confidence_when"]) {
+		rule, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		whenName := firstNonEmpty(asString(rule["when_name"]), asString(rule["when"]))
+		if whenName == "" {
+			continue
+		}
+		if _, hit := reported[whenName]; !hit {
+			continue
+		}
+		if _, exists := rule["confidence"]; !exists {
+			continue
+		}
+		boost := asFloat(rule["confidence"])
+		if boost > confTh {
+			confTh = boost
+		}
+	}
+	return confTh, true
+}
+
+func JudgeBox(name string, score, left, top, right, bottom float64, sch map[string]any, mmPerPx float64, laminating bool, widthPx, heightPx float64, extra map[string]any, confidenceOverride *float64) map[string]any {
 	channels := normalizeChannels(sch["channels"])
 	cfg := indexDefects(sch)[name]
 	cnName := labels.CNNameOf(name)
@@ -158,6 +214,9 @@ func JudgeBox(name string, score, left, top, right, bottom float64, sch map[stri
 			return nil
 		}
 		confTh := asFloat(cfg["confidence"])
+		if confidenceOverride != nil {
+			confTh = *confidenceOverride
+		}
 		if score < confTh {
 			return nil
 		}
@@ -262,17 +321,39 @@ func publicView(sch map[string]any) map[string]any {
 			continue
 		}
 		name := asString(m["name"])
-		defects = append(defects, map[string]any{
-			"name":                    name,
-			"cn_name":                 firstNonEmpty(asString(m["cn_name"]), labels.CNNameOf(name)),
-			"enable":                  asBoolDefault(m["enable"], true),
-			"confidence":              asFloat(m["confidence"]),
-			"detect_when_laminating":  asBool(m["detect_when_laminating"]),
-			"area_mm2":                asFloat(m["area_mm2"]),
-			"ng":                      asRule(m["ng"]),
-			"label":                   asRule(m["label"]),
-			"discharge":               asRule(m["discharge"]),
-		})
+		row := map[string]any{
+			"name":                   name,
+			"cn_name":                firstNonEmpty(asString(m["cn_name"]), labels.CNNameOf(name)),
+			"enable":                 asBoolDefault(m["enable"], true),
+			"confidence":             asFloat(m["confidence"]),
+			"detect_when_laminating": asBool(m["detect_when_laminating"]),
+			"area_mm2":               asFloat(m["area_mm2"]),
+			"ng":                     asRule(m["ng"]),
+			"label":                  asRule(m["label"]),
+			"discharge":              asRule(m["discharge"]),
+		}
+		var whenRules []any
+		for _, raw := range asSlice(m["confidence_when"]) {
+			rule, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			whenName := firstNonEmpty(asString(rule["when_name"]), asString(rule["when"]))
+			if whenName == "" {
+				continue
+			}
+			if _, exists := rule["confidence"]; !exists {
+				continue
+			}
+			whenRules = append(whenRules, map[string]any{
+				"when_name":  whenName,
+				"confidence": asFloat(rule["confidence"]),
+			})
+		}
+		if len(whenRules) > 0 {
+			row["confidence_when"] = whenRules
+		}
+		defects = append(defects, row)
 	}
 	if defects == nil {
 		defects = []any{}

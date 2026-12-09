@@ -166,21 +166,22 @@ def main() -> None:
     # True：打印本机 GPU uuid/name/serial 后退出（现场登记用）
     LIST_LOCAL_GPUS = False
 
-    # todo 需要修改（v3.3.16 RT-DETR：models/v3.3.16/3.3.16.key.json）
-    AES_KEY_PATH = _GO_ROOT / "models" / "v3.3.16" / "3.3.16.key.json"
+    # 2080Ti 自用（serial 消费级常为 [N/A]，须原样写入）
+    # 换模型版必须换对应 key 重签（3.3.24 / 3.3.25 AES 不同）
+    AES_KEY_PATH = _GO_ROOT / "models" / "v3.3.25" / "3.3.25.key.json"
     # nvidia-smi --query-gpu=uuid,name,serial --format=csv,noheader
     GPUS: list[dict[str, str]] = [
         {
-            "uuid": "GPU-aec2d77c-763b-4295-4875-55b9887cd265",
-            "name": "Tesla V100S-PCIE-32GB",
-            "serial": "1562721015128",
+            "uuid": "GPU-a5686281-8c7e-f286-c7f6-0b89a2ded0a6",
+            "name": "NVIDIA GeForce RTX 2080 Ti",
+            "serial": "[N/A]",
         },
     ]
     # True 且 GPUS 为空时，把本机 nvidia-smi 三列写入 License
     USE_LOCAL_GPUS_IF_EMPTY = False
     CUSTOMER = ""
-    MODEL_ID = "3.3.16"
-    NOTE = "RT-DETRv2 r18 detect GlueSeam/Tackless/GlueGap"
+    MODEL_ID = "3.3.25"
+    NOTE = "RT-DETRv2 r50 detect v3.3.25 seven-class"
     EXPIRES_AT = ""  # 空=不过期；例 "2027-12-31T23:59:59+08:00"
     OUTPUT_PATH = _GO_ROOT / "config" / "license.json"
     VERIFY_AFTER_SIGN = True

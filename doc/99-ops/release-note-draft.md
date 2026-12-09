@@ -1,5 +1,9 @@
 # 发布记录草稿
 
+## 2026-12-09
+
+- **predict-go 程序包 v1.1**（tag `predict-go-v1.1`）：Windows exe `version=v1.1` / `flavor=ort-new`；`post_process` 对齐 Python；HTTP 仅 GPU 临界区加锁；每分钟 stats 日志；程序/模型分包。说明见 `doc/99-ops/release-notes-predict-go-v1.1.md`，交叉编译备注见 `run_go.md`。
+
 ## 2026-11-05
 
 - 归档检测 **v3.3.10**（RT-DETRv2 r34，`cam-all-1105-voc` 预划分；5080）。结论与权重见 `scanly/训练结果/v3.3/v3.3.10/`；总表 `v3.3/说明.md`。

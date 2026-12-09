@@ -1,25 +1,37 @@
 {
-  "scheme_name": "20260605",
+  "scheme_name": "v3.3.25-2.2d",
   "mm_per_px": 0.03,
-    "channels": {
-        "ng": true,
-        "ng_area": true,
-        "label": true,
-        "label_area": false,
-        "discharge": true,
-        "discharge_area": false
-    },
+  "channels": {
+    "ng": true,
+    "ng_area": true,
+    "label": true,
+    "label_area": false,
+    "discharge": true,
+    "discharge_area": false
+  },
   "defects": [
     {
       "name": "GlueSeam",
       "cn_name": "胶缝",
       "enable": true,
-      "confidence": 0.40,
+      "confidence": 0.65,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0.15, "logic": "or", "length_mm": 5.0},
-      "label": {"height_mm": 0.4, "logic": "and", "length_mm": 5.0},
-      "discharge": {"height_mm": 0.4, "logic": "and", "length_mm": 5.0}
+      "ng": {
+        "height_mm": 0.15,
+        "logic": "or",
+        "length_mm": 5.0
+      },
+      "label": {
+        "height_mm": 0.4,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "discharge": {
+        "height_mm": 0.4,
+        "logic": "and",
+        "length_mm": 5.0
+      }
     },
     {
       "name": "Below",
@@ -28,9 +40,21 @@
       "confidence": 0.3,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0.2, "logic": "and", "length_mm": 5.0},
-      "label": {"height_mm": 0.25, "logic": "and", "length_mm": 5.0},
-      "discharge": {"height_mm": 0.4, "logic": "and", "length_mm": 5.0}
+      "ng": {
+        "height_mm": 0.2,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "label": {
+        "height_mm": 0.25,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "discharge": {
+        "height_mm": 0.4,
+        "logic": "and",
+        "length_mm": 5.0
+      }
     },
     {
       "name": "Above",
@@ -39,20 +63,44 @@
       "confidence": 0.3,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0.2, "logic": "and", "length_mm": 5.0},
-      "label": {"height_mm": 0.25, "logic": "and", "length_mm": 5.0},
-      "discharge": {"height_mm": 0.4, "logic": "and", "length_mm": 5.0}
+      "ng": {
+        "height_mm": 0.2,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "label": {
+        "height_mm": 0.25,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "discharge": {
+        "height_mm": 0.4,
+        "logic": "and",
+        "length_mm": 5.0
+      }
     },
     {
       "name": "Tackless",
       "cn_name": "开胶",
       "enable": true,
-      "confidence": 0.50,
+      "confidence": 0.73,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 1.0, "logic": "or", "length_mm": 5.0},
-      "label": {"height_mm": 1.0, "logic": "and", "length_mm": 5.0},
-      "discharge": {"height_mm": 5.0, "logic": "and", "length_mm": 6.0}
+      "ng": {
+        "height_mm": 1.0,
+        "logic": "or",
+        "length_mm": 5.0
+      },
+      "label": {
+        "height_mm": 1.0,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "discharge": {
+        "height_mm": 5.0,
+        "logic": "and",
+        "length_mm": 6.0
+      }
     },
     {
       "name": "Shorter",
@@ -61,20 +109,44 @@
       "confidence": 0.3,
       "detect_when_laminating": true,
       "area_mm2": 0,
-      "ng": {"height_mm": 0, "logic": "length_only", "length_mm": 0.1},
-      "label": {"height_mm": 0, "logic": "length_only", "length_mm": 0.1},
-      "discharge": {"height_mm": 0, "logic": "length_only", "length_mm": 3.0}
+      "ng": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 0.1
+      },
+      "label": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 0.1
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 3.0
+      }
     },
     {
       "name": "Longer",
       "cn_name": "过长",
       "enable": true,
-      "confidence": 0.72,
+      "confidence": 0.39,
       "detect_when_laminating": true,
       "area_mm2": 0,
-      "ng": {"height_mm": 0, "logic": "length_only", "length_mm": 1.0},
-      "label": {"height_mm": 0, "logic": "length_only", "length_mm": 1.0},
-      "discharge": {"height_mm": 0, "logic": "length_only", "length_mm": 2.0}
+      "ng": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 1.0
+      },
+      "label": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 1.0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 2.0
+      }
     },
     {
       "name": "Longer2",
@@ -83,9 +155,21 @@
       "confidence": 0.3,
       "detect_when_laminating": true,
       "area_mm2": 0,
-      "ng": {"height_mm": 0, "logic": "length_only", "length_mm": 0.5},
-      "label": {"height_mm": 0, "logic": "length_only", "length_mm": 1.0},
-      "discharge": {"height_mm": 0, "logic": "or", "length_mm": 0}
+      "ng": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 0.5
+      },
+      "label": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 1.0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "or",
+        "length_mm": 0
+      }
     },
     {
       "name": "Scratch",
@@ -94,9 +178,21 @@
       "confidence": 0.85,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 3.0, "logic": "and", "length_mm": 1.0},
-      "label": {"height_mm": 3.0, "logic": "and", "length_mm": 5.0},
-      "discharge": {"height_mm": 0, "logic": "length_only", "length_mm": 5.0}
+      "ng": {
+        "height_mm": 3.0,
+        "logic": "and",
+        "length_mm": 1.0
+      },
+      "label": {
+        "height_mm": 3.0,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 5.0
+      }
     },
     {
       "name": "Scrape",
@@ -105,31 +201,73 @@
       "confidence": 0.3,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0.5, "logic": "and", "length_mm": 0.5},
-      "label": {"height_mm": 0.5, "logic": "and", "length_mm": 1.0},
-      "discharge": {"height_mm": 0, "logic": "and", "length_mm": 0}
+      "ng": {
+        "height_mm": 0.5,
+        "logic": "and",
+        "length_mm": 0.5
+      },
+      "label": {
+        "height_mm": 0.5,
+        "logic": "and",
+        "length_mm": 1.0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      }
     },
     {
       "name": "GlueResidue",
       "cn_name": "残胶",
       "enable": true,
-      "confidence": 0.5,
+      "confidence": 0.48,
+      "confidence_when": [
+        {
+          "when_name": "Longer",
+          "confidence": 0.75
+        }
+      ],
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 1.5, "logic": "and", "length_mm": 5.0},
-      "label": {"height_mm": 1.5, "logic": "and", "length_mm": 5.0},
-      "discharge": {"height_mm": 2.0, "logic": "and", "length_mm": 5.0}
+      "ng": {
+        "height_mm": 1.5,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "label": {
+        "height_mm": 1.5,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "discharge": {
+        "height_mm": 2.0,
+        "logic": "and",
+        "length_mm": 5.0
+      }
     },
     {
       "name": "GlueGap",
       "cn_name": "崩缺",
       "enable": true,
-      "confidence": 0.59,
+      "confidence": 0.71,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0.6, "logic": "or", "length_mm": 1.0},
-      "label": {"height_mm": 1.0, "logic": "and", "length_mm": 1.0},
-      "discharge": {"height_mm": 2.0, "logic": "and", "length_mm": 99999.0}
+      "ng": {
+        "height_mm": 0.6,
+        "logic": "or",
+        "length_mm": 1.0
+      },
+      "label": {
+        "height_mm": 1.0,
+        "logic": "and",
+        "length_mm": 1.0
+      },
+      "discharge": {
+        "height_mm": 2.0,
+        "logic": "and",
+        "length_mm": 99999.0
+      }
     },
     {
       "name": "BandBroken",
@@ -138,9 +276,21 @@
       "confidence": 0.3,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 2.0, "logic": "and", "length_mm": 2.0},
-      "label": {"height_mm": 2.0, "logic": "and", "length_mm": 2.0},
-      "discharge": {"height_mm": 2.0, "logic": "and", "length_mm": 2.0}
+      "ng": {
+        "height_mm": 2.0,
+        "logic": "and",
+        "length_mm": 2.0
+      },
+      "label": {
+        "height_mm": 2.0,
+        "logic": "and",
+        "length_mm": 2.0
+      },
+      "discharge": {
+        "height_mm": 2.0,
+        "logic": "and",
+        "length_mm": 2.0
+      }
     },
     {
       "name": "BandWave",
@@ -149,9 +299,21 @@
       "confidence": 0.3,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0.7, "logic": "or", "length_mm": 0},
-      "label": {"height_mm": 0.7, "logic": "or", "length_mm": 0},
-      "discharge": {"height_mm": 0, "logic": "and", "length_mm": 0}
+      "ng": {
+        "height_mm": 0.7,
+        "logic": "or",
+        "length_mm": 0
+      },
+      "label": {
+        "height_mm": 0.7,
+        "logic": "or",
+        "length_mm": 0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      }
     },
     {
       "name": "Bumps",
@@ -160,31 +322,67 @@
       "confidence": 0.2,
       "detect_when_laminating": true,
       "area_mm2": 0,
-      "ng": {"height_mm": 0, "logic": "length_only", "length_mm": 0.5},
-      "label": {"height_mm": 0, "logic": "length_only", "length_mm": 1.0},
-      "discharge": {"height_mm": 0.1, "logic": "and", "length_mm": 0.1}
+      "ng": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 0.5
+      },
+      "label": {
+        "height_mm": 0,
+        "logic": "length_only",
+        "length_mm": 1.0
+      },
+      "discharge": {
+        "height_mm": 0.1,
+        "logic": "and",
+        "length_mm": 0.1
+      }
     },
     {
       "name": "ClampGlue",
       "cn_name": "夹胶",
       "enable": true,
-      "confidence": 0.5,
+      "confidence": 0.69,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 1.5, "logic": "and", "length_mm": 5.0},
-      "label": {"height_mm": 1.5, "logic": "and", "length_mm": 5.0},
-      "discharge": {"height_mm": 2.0, "logic": "and", "length_mm": 5.0}
+      "ng": {
+        "height_mm": 1.5,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "label": {
+        "height_mm": 1.5,
+        "logic": "and",
+        "length_mm": 5.0
+      },
+      "discharge": {
+        "height_mm": 2.0,
+        "logic": "and",
+        "length_mm": 5.0
+      }
     },
     {
       "name": "ResidualTape",
       "cn_name": "残带",
-      "enable": true,
-      "confidence": 0.62,
+      "enable": false,
+      "confidence": 0.1,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0, "logic": "and", "length_mm": 0},
-      "label": {"height_mm": 0, "logic": "and", "length_mm": 0},
-      "discharge": {"height_mm": 0, "logic": "and", "length_mm": 0}
+      "ng": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      },
+      "label": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      }
     },
     {
       "name": "Hole",
@@ -193,9 +391,21 @@
       "confidence": 0.3,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0, "logic": "and", "length_mm": 0},
-      "label": {"height_mm": 0, "logic": "and", "length_mm": 0},
-      "discharge": {"height_mm": 0, "logic": "and", "length_mm": 0}
+      "ng": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      },
+      "label": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      }
     },
     {
       "name": "Zigzag",
@@ -204,9 +414,21 @@
       "confidence": 0.3,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0, "logic": "and", "length_mm": 0},
-      "label": {"height_mm": 0, "logic": "and", "length_mm": 0},
-      "discharge": {"height_mm": 0, "logic": "and", "length_mm": 0}
+      "ng": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      },
+      "label": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      }
     },
     {
       "name": "Label",
@@ -215,9 +437,21 @@
       "confidence": 0.3,
       "detect_when_laminating": false,
       "area_mm2": 0,
-      "ng": {"height_mm": 0, "logic": "and", "length_mm": 0},
-      "label": {"height_mm": 0, "logic": "and", "length_mm": 0},
-      "discharge": {"height_mm": 0, "logic": "and", "length_mm": 0}
+      "ng": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      },
+      "label": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      },
+      "discharge": {
+        "height_mm": 0,
+        "logic": "and",
+        "length_mm": 0
+      }
     }
   ]
 }

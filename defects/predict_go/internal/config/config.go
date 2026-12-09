@@ -9,25 +9,55 @@ import (
 	"strings"
 )
 
+// SuppressRule 定向抑制单条规则（与 Python post_process.suppress_by_class.rules 一致）。
+type SuppressRule struct {
+	Suppress string   `json:"suppress"`
+	By       string   `json:"by"`
+	IoU      *float64 `json:"iou"`
+	IoS      *float64 `json:"ios"`
+	ByConf   *float64 `json:"by_conf"`
+}
+
+type SuppressByClass struct {
+	Enable bool           `json:"enable"`
+	Rules  []SuppressRule `json:"rules"`
+}
+
+type CrossClassSuppress struct {
+	Enable   bool       `json:"enable"`
+	IoU      *float64   `json:"iou"`
+	IoS      *float64   `json:"ios"`
+	ScoreGap *float64   `json:"score_gap"`
+	Pairs    [][]string `json:"pairs"`
+}
+
+// PostProcess 与 Python predict.json 的 post_process 对齐。
+type PostProcess struct {
+	IorSame            *float64            `json:"ior_same"`
+	SuppressByClass    *SuppressByClass    `json:"suppress_by_class"`
+	CrossClassSuppress *CrossClassSuppress `json:"cross_class_suppress"`
+}
+
 type Predict struct {
-	Host               string  `json:"host"`
-	Port               int     `json:"port"`
-	InferType          string  `json:"infer_type"`
-	ModelEncPath       string  `json:"model_enc_path"`
-	OBBModelEncPath    string  `json:"obb_model_enc_path"`
-	DetectMetaPath     string  `json:"detect_meta_path"`
-	OBBMetaPath        string  `json:"obb_meta_path"`
-	LicensePath        string  `json:"license_path"`
-	SchemePath         string  `json:"scheme_path"`
-	ORTLibPath         string  `json:"ort_lib_path"`
-	Device             string  `json:"device"`
-	TrtEngineCachePath string  `json:"trt_engine_cache_path"`
-	TrtFp16Enable      *bool   `json:"trt_fp16_enable"`
-	ClipSize           int     `json:"clip_size"`
-	OverlapSize        int     `json:"overlap_size"`
-	Conf               float64 `json:"conf"`
-	Iou                float64 `json:"iou"`
-	MMPerPx            float64 `json:"mm_per_px"`
+	Host               string      `json:"host"`
+	Port               int         `json:"port"`
+	InferType          string      `json:"infer_type"`
+	ModelEncPath       string      `json:"model_enc_path"`
+	OBBModelEncPath    string      `json:"obb_model_enc_path"`
+	DetectMetaPath     string      `json:"detect_meta_path"`
+	OBBMetaPath        string      `json:"obb_meta_path"`
+	LicensePath        string      `json:"license_path"`
+	SchemePath         string      `json:"scheme_path"`
+	ORTLibPath         string      `json:"ort_lib_path"`
+	Device             string      `json:"device"`
+	TrtEngineCachePath string      `json:"trt_engine_cache_path"`
+	TrtFp16Enable      *bool       `json:"trt_fp16_enable"`
+	ClipSize           int         `json:"clip_size"`
+	OverlapSize        int         `json:"overlap_size"`
+	Conf               float64     `json:"conf"`
+	Iou                float64     `json:"iou"`
+	MMPerPx            float64     `json:"mm_per_px"`
+	PostProcess        PostProcess `json:"post_process"`
 }
 
 func FindRoot() (string, error) {

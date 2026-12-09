@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 
@@ -18,10 +17,11 @@ import (
 type Server struct {
 	svc     *pipeline.Service
 	licStat license.Status
+	stats   *predictStats
 }
 
 func New(svc *pipeline.Service, licStat license.Status) http.Handler {
-	s := &Server{svc: svc, licStat: licStat}
+	s := &Server{svc: svc, licStat: licStat, stats: newPredictStats()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /health/ready", s.health)
@@ -155,6 +155,7 @@ func (s *Server) predict(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.svc.PredictCameras(cameras, extras)
 	if err != nil {
+		s.stats.addErr()
 		msg := err.Error()
 		if strings.Contains(msg, "不存在") || strings.Contains(msg, "解码") || strings.Contains(msg, "图片") {
 			writeErr(w, "读取图片异常")
@@ -163,8 +164,36 @@ func (s *Server) predict(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, msg)
 		return
 	}
-	log.Printf("predict cameras=%d", len(cameras))
+	s.stats.addOK(countPredictImages(cameras), asFloat(result["elapsed_ms"]))
 	writeJSON(w, 200, result)
+}
+
+func countPredictImages(cameras []map[string]any) int {
+	n := 0
+	for _, cam := range cameras {
+		switch imgs := cam["images"].(type) {
+		case []any:
+			n += len(imgs)
+		case []string:
+			n += len(imgs)
+		}
+	}
+	return n
+}
+
+func asFloat(v any) float64 {
+	switch t := v.(type) {
+	case float64:
+		return t
+	case float32:
+		return float64(t)
+	case int:
+		return float64(t)
+	case int64:
+		return float64(t)
+	default:
+		return 0
+	}
 }
 
 func parsePredict(r *http.Request) ([]map[string]any, map[string]any, error) {

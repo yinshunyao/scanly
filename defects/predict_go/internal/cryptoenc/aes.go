@@ -35,7 +35,7 @@ func Decrypt(blob, key []byte) ([]byte, error) {
 	}
 	plain, err := gcm.Open(nil, nonce, ct, []byte(aad))
 	if err != nil {
-		return nil, fmt.Errorf("模型解密失败")
+		return nil, fmt.Errorf("模型解密失败（密文与 License 内 AES 不匹配，常见于换了模型版却未用对应 key 重签 license）")
 	}
 	return plain, nil
 }

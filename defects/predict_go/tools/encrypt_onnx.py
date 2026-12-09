@@ -110,13 +110,22 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     # —— 输入（改完直接运行）——
-    ONNX_PATH = _ROOT / "models" / "v3.3.16" / "3.3.16.onnx"
-    OUTPUT_DIR = _ROOT / "models" / "v3.3.16"
-    MODEL_ID = "3.3.16"
+    # 4090 打包：把明文放到 models/v3.3.24/3.3.24.onnx（或改 ONNX_PATH 指向训练机 best.onnx）
+    ONNX_PATH = _ROOT / "models" / "v3.3.24" / "3.3.24.onnx"
+    OUTPUT_DIR = _ROOT / "models" / "v3.3.24"
+    MODEL_ID = "3.3.24"
     TASK = "detect"
     KIND = "rtdetr"  # yolo | rtdetr
     IMGSZ = 1024
-    NAMES = {"0": "GlueSeam", "1": "Tackless", "2": "GlueGap"}
+    NAMES = {
+        "0": "GlueSeam",
+        "1": "Tackless",
+        "2": "GlueGap",
+        "3": "ClampGlue",
+        "4": "GlueResidue",
+        "5": "Longer",
+        "6": "ResidualTape",
+    }
     PRECISION = "fp32"
     # 空=在 OUTPUT_DIR 新建 {MODEL_ID}.key.json；已有则复用
     AES_KEY_PATH = ""

@@ -15,7 +15,16 @@ import cv2
 import numpy as np
 
 from labels import cn_name_of
-from scheme import judge_box, load_json, merge_scheme, save_json, scheme_public_view, scheme_storage_dict
+from scheme import (
+    effective_confidence,
+    judge_box,
+    load_json,
+    merge_scheme,
+    reported_names_from_dets,
+    save_json,
+    scheme_public_view,
+    scheme_storage_dict,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -237,37 +246,209 @@ def _parse_obb_pred(
     return out
 
 
+def _xyxy_intersection(
+    a: np.ndarray | list[float], b: np.ndarray | list[float]
+) -> list[float] | None:
+    """两框轴对齐交集；无交叠返回 None。"""
+    x1 = max(float(a[0]), float(b[0]))
+    y1 = max(float(a[1]), float(b[1]))
+    x2 = min(float(a[2]), float(b[2]))
+    y2 = min(float(a[3]), float(b[3]))
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return [x1, y1, x2, y2]
+
+
+def _merge_nms_survivor(survivor: dict[str, Any], other: dict[str, Any]) -> None:
+    """同类 IoU/IoS 合并：置信度取 max；几何取两框交集（IoU 区域）。"""
+    s_score = float(survivor.get("score") or 0.0)
+    o_score = float(other.get("score") or 0.0)
+    survivor["score"] = max(s_score, o_score)
+    s_xyxy = survivor.get("xyxy")
+    o_xyxy = other.get("xyxy")
+    if not (
+        isinstance(s_xyxy, (list, tuple))
+        and isinstance(o_xyxy, (list, tuple))
+        and len(s_xyxy) >= 4
+        and len(o_xyxy) >= 4
+    ):
+        return
+    inter = _xyxy_intersection(s_xyxy, o_xyxy)
+    if inter is None:
+        return
+    gx1, gy1, gx2, gy2 = inter
+    survivor["xyxy"] = [gx1, gy1, gx2, gy2]
+    survivor["obb"] = xyxy_to_obb(gx1, gy1, gx2, gy2)
+
+
 def nms_boxes(
     boxes: list[dict[str, Any]],
     iou_thresh: float,
     *,
     ior_same: float | None = None,
 ) -> list[dict[str, Any]]:
-    """同类去重：
-    - 默认 IoU>=iou_thresh 去重（经典 NMS）
-    - 若给 ior_same（0~1）：同类小框被大框套住 IoS>=ior_same 时也删掉
+    """同类去重（合并，不是只删低分）：
+    - IoU>=iou_thresh 或（可选）IoS>=ior_same 时并入幸存框
+    - 置信度取两框较大值
+    - 几何取两框交集（IoU 区域），不保留更大原框、也不在两原框里挑「更紧」的那个
     """
     if not boxes:
         return []
-    order = sorted(range(len(boxes)), key=lambda i: float(boxes[i]["score"]), reverse=True)
+    work = [dict(b) for b in boxes]
+    order = sorted(range(len(work)), key=lambda i: float(work[i]["score"]), reverse=True)
     keep: list[int] = []
     while order:
         i = order.pop(0)
         keep.append(i)
         remain = []
-        ai = np.array(boxes[i]["xyxy"], dtype=float)
+        ai = np.array(work[i]["xyxy"], dtype=float)
         for j in order:
-            bj = np.array(boxes[j]["xyxy"], dtype=float)
-            same = str(boxes[i]["name"]) == str(boxes[j]["name"])
+            bj = np.array(work[j]["xyxy"], dtype=float)
+            same = str(work[i]["name"]) == str(work[j]["name"])
             if not same:
-                remain.append(j); continue
-            if _iou_xyxy(ai, bj) >= iou_thresh:
+                remain.append(j)
                 continue
-            if ior_same is not None and _ios_xyxy(ai, bj) >= ior_same:
+            iou_hit = _iou_xyxy(ai, bj) >= iou_thresh
+            ios_hit = (
+                ior_same is not None and _ios_xyxy(ai, bj) >= float(ior_same)
+            )
+            if iou_hit or ios_hit:
+                _merge_nms_survivor(work[i], work[j])
+                ai = np.array(work[i]["xyxy"], dtype=float)
                 continue
             remain.append(j)
         order = remain
+    return [work[i] for i in keep]
+
+
+def _boxes_overlap(
+    a: np.ndarray,
+    b: np.ndarray,
+    *,
+    iou_thresh: float,
+    ios_thresh: float,
+) -> bool:
+    if iou_thresh > 0 and _iou_xyxy(a, b) >= iou_thresh:
+        return True
+    if ios_thresh > 0 and _ios_xyxy(a, b) >= ios_thresh:
+        return True
+    return False
+
+
+def suppress_boxes_by_class(
+    boxes: list[dict[str, Any]],
+    cfg: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """定向抑制：by 类框（score≥by_conf）与 suppress 类框 IoU/IoS 达阈时删 suppress。"""
+    sbc = cfg or {}
+    if not bool(sbc.get("enable")) or not boxes:
+        return boxes
+    rules = sbc.get("rules") or []
+    drop: set[int] = set()
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        by_name = str(rule.get("by") or "")
+        suppress_name = str(rule.get("suppress") or "")
+        if not by_name or not suppress_name:
+            continue
+        iou_r = float(rule.get("iou") if rule.get("iou") is not None else 0.3)
+        ios_r = float(rule.get("ios") if rule.get("ios") is not None else 0.65)
+        by_conf = float(rule.get("by_conf") if rule.get("by_conf") is not None else 0.0)
+        anchors = [
+            boxes[i]
+            for i in range(len(boxes))
+            if str(boxes[i].get("name") or "") == by_name
+            and float(boxes[i].get("score") or 0.0) >= by_conf
+        ]
+        if not anchors:
+            continue
+        for j, box in enumerate(boxes):
+            if j in drop:
+                continue
+            if str(box.get("name") or "") != suppress_name:
+                continue
+            bj = np.array(box["xyxy"], dtype=float)
+            for anc in anchors:
+                ai = np.array(anc["xyxy"], dtype=float)
+                if _boxes_overlap(ai, bj, iou_thresh=iou_r, ios_thresh=ios_r):
+                    drop.add(j)
+                    break
+    if not drop:
+        return boxes
+    return [b for i, b in enumerate(boxes) if i not in drop]
+
+
+def cross_class_suppress_boxes(
+    boxes: list[dict[str, Any]],
+    cfg: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """易混类对 WTA：仅 pairs 内异类重叠时留更高分；score_gap>0 时须分差达标才删。"""
+    ccs = cfg or {}
+    if not bool(ccs.get("enable")) or not boxes:
+        return boxes
+    iou_c = float(ccs.get("iou") if ccs.get("iou") is not None else 0.3)
+    ios_c = float(ccs.get("ios") if ccs.get("ios") is not None else 0.65)
+    score_gap = float(ccs.get("score_gap") if ccs.get("score_gap") is not None else 0.0)
+    pair_set: set[frozenset[str]] = set()
+    for pair in ccs.get("pairs") or []:
+        if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+            continue
+        a, b = str(pair[0]), str(pair[1])
+        if a and b and a != b:
+            pair_set.add(frozenset((a, b)))
+    if not pair_set:
+        return boxes
+    order = sorted(
+        range(len(boxes)),
+        key=lambda i: float(boxes[i].get("score") or 0.0),
+        reverse=True,
+    )
+    keep: list[int] = []
+    suppressed: set[int] = set()
+    for i in order:
+        if i in suppressed:
+            continue
+        keep.append(i)
+        ai = np.array(boxes[i]["xyxy"], dtype=float)
+        ni = str(boxes[i].get("name") or "")
+        si = float(boxes[i].get("score") or 0.0)
+        for j in order:
+            if j == i or j in suppressed or j in keep:
+                continue
+            nj = str(boxes[j].get("name") or "")
+            if frozenset((ni, nj)) not in pair_set:
+                continue
+            bj = np.array(boxes[j]["xyxy"], dtype=float)
+            if not _boxes_overlap(ai, bj, iou_thresh=iou_c, ios_thresh=ios_c):
+                continue
+            sj = float(boxes[j].get("score") or 0.0)
+            if score_gap > 0 and (si - sj) < score_gap:
+                continue
+            suppressed.add(j)
     return [boxes[i] for i in keep]
+
+
+def apply_post_process_boxes(
+    boxes: list[dict[str, Any]],
+    post_cfg: dict[str, Any] | None = None,
+    *,
+    iou_thresh: float | None = None,
+) -> list[dict[str, Any]]:
+    """后处理：可选同类 NMS → suppress_by_class → cross_class_suppress。
+
+    ``post_cfg`` 即 predict.json 的 ``post_process`` 对象。
+    传入 ``iou_thresh`` 时先做同类 IoU/IoS NMS（``ior_same`` 读自 post_cfg）。
+    """
+    post = dict(post_cfg or {})
+    out = list(boxes)
+    if iou_thresh is not None:
+        ior_raw = post.get("ior_same")
+        ior_same = float(ior_raw) if ior_raw is not None else None
+        out = nms_boxes(out, float(iou_thresh), ior_same=ior_same)
+    out = suppress_boxes_by_class(out, post.get("suppress_by_class"))
+    out = cross_class_suppress_boxes(out, post.get("cross_class_suppress"))
+    return out
 
 
 def crop_xyxy_bgr(
@@ -1042,6 +1223,16 @@ class DefectPredictAll:
         post = cfg.get("post_process") or {}
         ior_raw = post.get("ior_same")
         self.ior_same = float(ior_raw) if ior_raw is not None else None
+        self.suppress_by_class = (
+            dict(post["suppress_by_class"])
+            if isinstance(post.get("suppress_by_class"), dict)
+            else {}
+        )
+        self.cross_class_suppress = (
+            dict(post["cross_class_suppress"])
+            if isinstance(post.get("cross_class_suppress"), dict)
+            else {}
+        )
         self.default_mm_per_px = float(cfg.get("mm_per_px") or 0.03)
         self.imgsz = int(cfg.get("imgsz") or 0)
         self.class_names = _parse_class_names(cfg.get("class_names"))
@@ -1390,7 +1581,14 @@ class DefectPredictAll:
                     raw.extend(_parse_obb_pred(preds[0], names, x1, y1))
                 else:
                     raw.extend(_parse_detect_pred(preds[0], names, x1, y1))
-        return nms_boxes(raw, self.iou, ior_same=self.ior_same)
+        post_cfg: dict[str, Any] = {}
+        if self.ior_same is not None:
+            post_cfg["ior_same"] = self.ior_same
+        if self.suppress_by_class:
+            post_cfg["suppress_by_class"] = self.suppress_by_class
+        if self.cross_class_suppress:
+            post_cfg["cross_class_suppress"] = self.cross_class_suppress
+        return apply_post_process_boxes(raw, post_cfg, iou_thresh=self.iou)
 
     def predict_bgr(
         self,
@@ -1420,6 +1618,7 @@ class DefectPredictAll:
         dets = self._detect_bgr(image_bgr, infer_type=kind)
         if self._cls_model is not None:
             dets = self._classify_detections(image_bgr, dets)
+        reported = reported_names_from_dets(dets, scheme)
         results: list[dict[str, Any]] = []
         for det in dets:
             x1, y1, x2, y2 = det["xyxy"]
@@ -1430,8 +1629,9 @@ class DefectPredictAll:
             if "det_name" in det:
                 extra["det_name"] = str(det.get("det_name") or "")
                 extra["det_score"] = round(float(det.get("det_score") or 0.0), 4)
+            name = str(det["name"])
             judged = judge_box(
-                name=str(det["name"]),
+                name=name,
                 score=float(det["score"]),
                 left=x1,
                 top=y1,
@@ -1443,6 +1643,7 @@ class DefectPredictAll:
                 width_px=float(obb.get("width") or 0),
                 height_px=float(obb.get("height") or 0),
                 extra=extra,
+                confidence_override=effective_confidence(name, scheme, reported),
             )
             if judged is not None:
                 results.append(judged)

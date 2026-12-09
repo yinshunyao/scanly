@@ -22,6 +22,11 @@ script/runt_temp/**/*.enc
 script/runt_temp/**/*.jsonl
 script/runt_temp/**/*.json
 script/runt_temp/**/__pycache__/
+script/runt_temp/metric_v3325_work/images/
+script/runt_temp/metric_v3325_work/labels/
+script/runt_temp/metric_v3325_work/secrets/
+script/runt_temp/metric_v3325_work/.venv/
+script/runt_temp/metric_v3325_work/runs/
 
 # —— 训练结果：只留说明/结论/小配置；大产物外盘 ——
 训练结果/**/predictions.jsonl
